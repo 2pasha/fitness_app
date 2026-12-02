@@ -272,20 +272,25 @@ export class HevyClient {
 
   async getWebhookSubscription(): Promise<HevyWebhookSubscription | null> {
     try {
+      type RawWebhookSub = {
+        url?: string;
+        auth_token?: string | null;
+        authToken?: string | null;
+        authHeader?: string | null;
+      };
       const res = await this.request<
-        | { webhook?: { url?: string; authHeader?: string | null } }
-        | { url?: string; authHeader?: string | null }
+        { webhook?: RawWebhookSub } | RawWebhookSub
       >("/v1/webhook-subscription");
 
       const sub =
         res && typeof res === "object" && "webhook" in res && res.webhook
           ? res.webhook
-          : (res as { url?: string; authHeader?: string | null });
+          : (res as RawWebhookSub);
 
       if (!sub || !sub.url) return null;
       return {
         url: sub.url,
-        authHeader: sub.authHeader ?? null,
+        authHeader: sub.auth_token ?? sub.authToken ?? sub.authHeader ?? null,
       };
     } catch (err) {
       if (err instanceof Error && err.message.includes("(404")) {
@@ -297,27 +302,32 @@ export class HevyClient {
 
   async createWebhookSubscription(
     url: string,
-    authHeader?: string
+    authToken?: string
   ): Promise<HevyWebhookSubscription> {
-    const inner = {
-      url,
-      ...(authHeader ? { authHeader } : {}),
+    type RawWebhookSub = {
+      url?: string;
+      auth_token?: string | null;
+      authToken?: string | null;
+      authHeader?: string | null;
     };
 
-    let res:
-      | { webhook?: { url?: string; authHeader?: string | null } }
-      | { url?: string; authHeader?: string | null };
+    const payload = {
+      url,
+      ...(authToken ? { authToken } : {}),
+    };
+
+    let res: { webhook?: RawWebhookSub } | RawWebhookSub;
 
     try {
       res = await this.request("/v1/webhook-subscription", {
         method: "POST",
-        body: JSON.stringify({ webhook: inner }),
+        body: JSON.stringify(payload),
       });
     } catch (err) {
       if (err instanceof Error && err.message.includes("(400")) {
         res = await this.request("/v1/webhook-subscription", {
           method: "POST",
-          body: JSON.stringify(inner),
+          body: JSON.stringify({ webhook: payload }),
         });
       } else {
         throw err;
@@ -327,11 +337,12 @@ export class HevyClient {
     const sub =
       res && typeof res === "object" && "webhook" in res && res.webhook
         ? res.webhook
-        : (res as { url?: string; authHeader?: string | null });
+        : (res as RawWebhookSub);
 
     return {
       url: sub?.url || url,
-      authHeader: sub?.authHeader ?? (authHeader || null),
+      authHeader:
+        sub?.auth_token ?? sub?.authToken ?? sub?.authHeader ?? (authToken || null),
     };
   }
 
