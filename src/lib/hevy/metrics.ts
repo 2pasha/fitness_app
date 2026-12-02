@@ -25,6 +25,10 @@ export interface ComputedExerciseMetrics {
   bestE1rmKg: number;
   maxWeightKg: number;
   exerciseVolumeKg: number;
+  maxReps: number;
+  totalReps: number;
+  maxDurationSeconds: number;
+  totalDurationSeconds: number;
   workingSetsCount: number;
   avgRpe: number | null;
   computedSets: Array<
@@ -41,6 +45,10 @@ export function computeExerciseMetrics(
   let bestE1rmKg = 0;
   let maxWeightKg = 0;
   let exerciseVolumeKg = 0;
+  let maxReps = 0;
+  let totalReps = 0;
+  let maxDurationSeconds = 0;
+  let totalDurationSeconds = 0;
   let workingSetsCount = 0;
   let rpeSum = 0;
   let rpeCount = 0;
@@ -49,6 +57,7 @@ export function computeExerciseMetrics(
     const isWorking = set.type !== "warmup";
     const w = Number(set.weight_kg || 0);
     const r = Number(set.reps || 0);
+    const dur = Number(set.duration_seconds || 0);
     const e1rm = isWorking ? calculateE1RM(w, r, set.type) : 0;
 
     if (isWorking) {
@@ -58,6 +67,14 @@ export function computeExerciseMetrics(
       }
       if (w > maxWeightKg) {
         maxWeightKg = w;
+      }
+      if (r > 0) {
+        totalReps += r;
+        if (r > maxReps) maxReps = r;
+      }
+      if (dur > 0) {
+        totalDurationSeconds += dur;
+        if (dur > maxDurationSeconds) maxDurationSeconds = dur;
       }
       if (e1rm > bestE1rmKg) {
         bestE1rmKg = e1rm;
@@ -79,6 +96,10 @@ export function computeExerciseMetrics(
     bestE1rmKg: Math.round(bestE1rmKg * 100) / 100,
     maxWeightKg: Math.round(maxWeightKg * 100) / 100,
     exerciseVolumeKg: Math.round(exerciseVolumeKg * 100) / 100,
+    maxReps,
+    totalReps,
+    maxDurationSeconds,
+    totalDurationSeconds,
     workingSetsCount,
     avgRpe: rpeCount > 0 ? Math.round((rpeSum / rpeCount) * 10) / 10 : null,
     computedSets,

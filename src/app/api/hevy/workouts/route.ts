@@ -1,4 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  ExerciseTrackingType,
+  resolveExerciseTrackingType,
+} from "@/lib/hevy/exercise-types";
 import { syncHevyToSupabase } from "@/lib/hevy/sync";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 
@@ -16,6 +20,7 @@ export interface DetailedWorkoutView {
   exercises: Array<{
     index: number;
     exercise_template_id: string;
+    exercise_type?: ExerciseTrackingType;
     title: string;
     notes: string | null;
     superset_id: number | null;
@@ -68,6 +73,7 @@ export async function GET(req: NextRequest) {
     // Read workouts directly from Supabase DB
     const [
       { data: dbWorkouts, error: wErr },
+      { data: dbTemplates },
       { count: totalWorkoutsInDb },
       { count: totalExercisesInDb },
       { count: totalSetsInDb },
@@ -78,6 +84,7 @@ export async function GET(req: NextRequest) {
         .select("*, workout_exercises(*, workout_sets(*))")
         .order("start_time", { ascending: false })
         .limit(40),
+      supabase.from("exercise_templates").select("id, type"),
       supabase.from("workouts").select("id", { count: "exact", head: true }),
       supabase
         .from("workout_exercises")
@@ -95,6 +102,10 @@ export async function GET(req: NextRequest) {
     if (wErr) {
       throw new Error(`Failed to read workouts from Supabase: ${wErr.message}`);
     }
+
+    const templateTypeById = new Map(
+      (dbTemplates || []).map((t) => [t.id, t.type])
+    );
 
     const workouts: DetailedWorkoutView[] = (dbWorkouts || []).map((w) => {
       const sortedEx = [...(w.workout_exercises || [])].sort(
@@ -121,9 +132,16 @@ export async function GET(req: NextRequest) {
 
         totalSets += sortedSets.length;
 
+        const exerciseType = resolveExerciseTrackingType({
+          templateType: templateTypeById.get(ex.exercise_template_id),
+          title: ex.title,
+          sets: sortedSets,
+        });
+
         return {
           index: ex.index,
           exercise_template_id: ex.exercise_template_id,
+          exercise_type: exerciseType,
           title: ex.title,
           notes: ex.notes,
           superset_id: ex.superset_id,

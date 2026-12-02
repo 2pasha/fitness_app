@@ -1,3 +1,5 @@
+import { ExerciseTrackingType } from "@/lib/hevy/exercise-types";
+
 export type MovementPattern =
   | "Knee-Dominant (Quads)"
   | "Hip-Hinge (Posterior)"
@@ -14,6 +16,10 @@ export interface ExerciseSessionPoint {
   bestE1rmKg: number;
   maxWeightKg: number;
   volumeKg: number;
+  bestReps?: number;
+  totalReps?: number;
+  bestDurationSeconds?: number;
+  totalDurationSeconds?: number;
   avgRpe: number | null;
   topSetSummary: string;
   sets: Array<{
@@ -21,6 +27,7 @@ export interface ExerciseSessionPoint {
     type: string;
     weight_kg: number | null;
     reps: number | null;
+    duration_seconds?: number | null;
     rpe: number | null;
     e1rm_kg: number;
     is_pr: boolean;
@@ -37,6 +44,7 @@ export interface ExerciseProgressionReport {
   exerciseTemplateId: string;
   title: string;
   primaryMuscleGroup: string;
+  trackingType?: ExerciseTrackingType;
   movementPattern: MovementPattern;
   status: ProgressionStatus;
   sessionsCount: number;
@@ -44,10 +52,14 @@ export interface ExerciseProgressionReport {
   previousE1rmKg: number;
   e1rmChangePct: number;
   currentMaxWeightKg: number;
+  currentBestReps?: number;
+  currentBestDurationSeconds?: number;
   latestSession: ExerciseSessionPoint | null;
   history: ExerciseSessionPoint[];
   nextTargetWeightKg: number;
+  nextTargetDurationSeconds?: number | null;
   nextTargetReps: string;
+  progressMetricLabel?: string;
   recommendationReason: string;
 }
 
@@ -84,6 +96,7 @@ export interface RecentWorkoutDetailed {
     exercise_template_id: string;
     title: string;
     primary_muscle_group: string;
+    trackingType?: ExerciseTrackingType;
     movementPattern: MovementPattern;
     working_sets_count: number;
     best_e1rm_kg: number;
@@ -94,6 +107,7 @@ export interface RecentWorkoutDetailed {
       type: string;
       weight_kg: number | null;
       reps: number | null;
+      duration_seconds?: number | null;
       rpe: number | null;
     }>;
   }>;
@@ -127,6 +141,7 @@ export interface SplitRoutineWithExercises {
     index: number;
     title: string;
     primary_muscle_group?: string;
+    trackingType?: ExerciseTrackingType;
     movementPattern?: MovementPattern;
     rest_seconds: number;
     notes: string | null;
@@ -139,6 +154,7 @@ export interface SplitRoutineWithExercises {
       type: string;
       weight_kg: number | null;
       reps: number | null;
+      duration_seconds?: number | null;
     }>;
   }>;
 }

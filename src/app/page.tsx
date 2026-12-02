@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import {
   ChevronRight,
+  ExternalLink,
   History,
   RefreshCw,
   Send,
@@ -14,6 +15,12 @@ import {
 import type { DetailedWorkoutView } from "@/app/api/hevy/workouts/route";
 import type { CoachResponse, ProposedWorkoutRoutine } from "@/lib/ai/coach";
 import type { DashboardAnalyticsPayload } from "@/lib/analytics/demo-data";
+import {
+  ExerciseTrackingType,
+  formatWeightPrefix,
+  isOptionalWeightType,
+  resolveExerciseTrackingType,
+} from "@/lib/hevy/exercise-types";
 import {
   cleanExerciseName,
   cleanRoutineTitle,
@@ -37,6 +44,7 @@ import { ExpandedWeeklyGoal } from "@/components/home/ExpandedWeeklyGoal";
 import { ExpandedMuscularLoad } from "@/components/home/ExpandedMuscularLoad";
 import { ExpandedTodayPlan } from "@/components/home/ExpandedTodayPlan";
 import { ExpandedLastSession } from "@/components/home/ExpandedLastSession";
+import { ExpandedAccountSettings } from "@/components/home/ExpandedAccountSettings";
 import { MuscularLoadBodyMap } from "@/components/home/MuscularLoadBodyMap";
 
 const CORE_MUSCLES_MOBILE = [
@@ -187,7 +195,10 @@ export default function HevyAppPage() {
   const [sendResult, setSendResult] = useState<{
     type: "success" | "error";
     message: string;
+    routineUrl?: string | null;
+    folderName?: string | null;
   } | null>(null);
+  const lastSyncAtRef = useRef<string | null>(null);
 
   const loadAllData = useCallback(async (triggerSync = false) => {
     try {
@@ -226,6 +237,7 @@ export default function HevyAppPage() {
 
       if (workoutsData.dbStats) {
         setDbStats(workoutsData.dbStats);
+        lastSyncAtRef.current = workoutsData.dbStats.lastSyncAt || null;
       }
 
       if (analyticsData.analytics) {
@@ -288,6 +300,29 @@ export default function HevyAppPage() {
     }
   }, [locale, handleGeneratePlan]);
 
+  useEffect(() => {
+    const handleVisibilityChange = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const res = await fetch("/api/settings");
+        const data = await res.json().catch(() => ({}));
+        if (
+          typeof data.lastSyncAt === "string" &&
+          data.lastSyncAt !== lastSyncAtRef.current
+        ) {
+          loadAllData(false);
+        }
+      } catch {
+        // ignore background check failure
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [loadAllData]);
+
   const handleUpdateWeeklyGoal = useCallback(async (newGoal: number) => {
     const clamped = Math.max(1, Math.min(14, newGoal));
     setWeeklyGoal(clamped);
@@ -308,12 +343,18 @@ export default function HevyAppPage() {
       setSendingToHevy(true);
       setSendResult(null);
 
+      const dateLabel = new Date().toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+      });
+
       const res = await fetch("/api/hevy/push-routine", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           workoutPlan: editablePlan,
-          mode: "create_new",
+          mode: "update_ai_routine",
+          dateLabel,
         }),
       });
 
@@ -324,7 +365,17 @@ export default function HevyAppPage() {
 
       setSendResult({
         type: "success",
-        message: t.sentSuccess(data.title, data.exercisesCount, data.totalSets),
+        message:
+          data.actionTaken === "updated"
+            ? t.updatedSuccess(
+                data.title,
+                data.exercisesCount,
+                data.totalSets,
+                data.folderName || "Spotter AI"
+              )
+            : t.sentSuccess(data.title, data.exercisesCount, data.totalSets),
+        routineUrl: data.routineUrl || null,
+        folderName: data.folderName || "Spotter AI",
       });
     } catch (err: unknown) {
       setSendResult({
@@ -335,7 +386,7 @@ export default function HevyAppPage() {
     } finally {
       setSendingToHevy(false);
     }
-  }, [editablePlan]);
+  }, [editablePlan, t]);
 
   const handleAddSuggestedExercise = useCallback(
     (suggestion: {
@@ -344,6 +395,8 @@ export default function HevyAppPage() {
       setsCount: number;
       reps: number;
       weightKg: number;
+      durationSeconds?: number | null;
+      exerciseType?: ExerciseTrackingType;
       exerciseTemplateId: string;
     }) => {
       setEditablePlan((prev) => {
@@ -355,11 +408,32 @@ export default function HevyAppPage() {
         );
         if (alreadyExists) return prev;
 
-        const sets = Array.from({ length: suggestion.setsCount }, () => ({
-          type: "normal" as const,
-          weight_kg: suggestion.weightKg,
-          reps: suggestion.reps,
-        }));
+        const exType =
+          suggestion.exerciseType ||
+          resolveExerciseTrackingType({ title: suggestion.title });
+
+        const sets = Array.from({ length: suggestion.setsCount }, () =>
+          exType === "duration"
+            ? {
+                type: "normal" as const,
+                weight_kg: null,
+                reps: null,
+                duration_seconds: suggestion.durationSeconds || 45,
+              }
+            : exType === "reps_only"
+            ? {
+                type: "normal" as const,
+                weight_kg: null,
+                reps: suggestion.reps || 10,
+                duration_seconds: null,
+              }
+            : {
+                type: "normal" as const,
+                weight_kg: suggestion.weightKg,
+                reps: suggestion.reps,
+                duration_seconds: null,
+              }
+        );
 
         return {
           ...prev,
@@ -368,6 +442,7 @@ export default function HevyAppPage() {
             {
               exercise_template_id: suggestion.exerciseTemplateId,
               title: suggestion.title,
+              exerciseType: exType,
               priorityBadge: `Catch-up (${suggestion.muscleGroup})`,
               superset_id: null,
               rest_seconds: 90,
@@ -505,14 +580,29 @@ export default function HevyAppPage() {
     );
     if (plateauEx && locale === "en") {
       const cleanName = cleanExerciseName(plateauEx.title);
-      const w = plateauEx.sets.find((s) => s.type !== "warmup")?.weight_kg ?? 40;
-      const r =
-        (plateauEx.sets.find((s) => s.type !== "warmup")?.reps ?? 12) + 1;
+      const exType =
+        plateauEx.exerciseType ||
+        resolveExerciseTrackingType({
+          title: plateauEx.title,
+          sets: plateauEx.sets,
+        });
+      const workingSet =
+        plateauEx.sets.find((s) => s.type !== "warmup") ?? plateauEx.sets[0];
       const catchupSentence = catchupEx
         ? ` Triceps are running light, so ${cleanExerciseName(
             catchupEx.title
           ).toLowerCase()}s are added.`
         : "";
+      if (exType === "duration") {
+        const dur = workingSet?.duration_seconds ?? 45;
+        return `${cleanName} has held steady, so aim for ${dur}s holds.${catchupSentence}`;
+      }
+      if (exType === "reps_only") {
+        const r = (workingSet?.reps ?? 10) + 1;
+        return `${cleanName} has held steady, so chase ${r} bodyweight reps.${catchupSentence}`;
+      }
+      const w = workingSet?.weight_kg ?? 40;
+      const r = (workingSet?.reps ?? 12) + 1;
       return `${cleanName} has held at ${w} kg for 3 sessions, so keep the weight and chase ${r} reps.${catchupSentence}`;
     }
     return editablePlan.exercises[0]?.progression_rationale || t.defaultWhyPlanBuilt;
@@ -585,6 +675,14 @@ export default function HevyAppPage() {
         <ExpandedLastSession
           workout={activeSelectedWorkout}
           analytics={analytics}
+          onBack={() => setExpandedView(null)}
+        />
+      );
+    }
+    if (expandedView === "account") {
+      return (
+        <ExpandedAccountSettings
+          onSyncComplete={() => loadAllData(false)}
           onBack={() => setExpandedView(null)}
         />
       );
@@ -675,6 +773,7 @@ export default function HevyAppPage() {
               </button>
               <button
                 type="button"
+                onClick={() => setExpandedView("account")}
                 aria-label={t.accountAria}
                 className="flex h-[44px] w-[44px] items-center justify-center rounded-full bg-white text-[#0B0D17] shadow-2xs transition active:scale-95"
               >
@@ -825,8 +924,29 @@ export default function HevyAppPage() {
                   const setsToUse =
                     workingSets.length > 0 ? workingSets : ex.sets;
                   const count = setsToUse.length;
-                  const reps = setsToUse[0]?.reps ?? 10;
-                  const weight = setsToUse[0]?.weight_kg ?? 0;
+                  const firstSet = setsToUse[0];
+                  const exType =
+                    ex.exerciseType ||
+                    resolveExerciseTrackingType({
+                      title: ex.title,
+                      sets: ex.sets,
+                    });
+
+                  let rightSummary = "";
+                  if (exType === "duration") {
+                    rightSummary = `${count}×${firstSet?.duration_seconds ?? 45}${t.sec}`;
+                  } else if (exType === "reps_only") {
+                    rightSummary = `${count}×${firstSet?.reps ?? 10} ${t.repsShort}`;
+                  } else if (isOptionalWeightType(exType)) {
+                    const w = firstSet?.weight_kg ?? 0;
+                    rightSummary =
+                      w > 0
+                        ? `${count}×${firstSet?.reps ?? 10} · ${formatWeightPrefix(exType)}${w} ${t.kg}`
+                        : `${count}×${firstSet?.reps ?? 10} · ${t.bwShort}`;
+                  } else {
+                    rightSummary = `${count}×${firstSet?.reps ?? 10} · ${firstSet?.weight_kg ?? 0} ${t.kg}`;
+                  }
+
                   return (
                     <div
                       key={`${ex.exercise_template_id}-${i}`}
@@ -836,7 +956,7 @@ export default function HevyAppPage() {
                         {cleanExerciseName(ex.title)}
                       </span>
                       <span className="shrink-0 whitespace-nowrap text-[14px] font-normal text-[#C9CCFF]">
-                        {count}×{reps} · {weight} {t.kg}
+                        {rightSummary}
                       </span>
                     </div>
                   );
@@ -851,14 +971,25 @@ export default function HevyAppPage() {
 
             {sendResult && (
               <div
-                className={`rounded-xl px-3 py-2 text-xs font-medium ${
+                className={`flex flex-col gap-2 rounded-xl px-3 py-2 text-xs font-medium ${
                   sendResult.type === "success"
                     ? "bg-[#B9F2D2] text-[#0E6A37]"
                     : "bg-[#FFE3D2] text-[#B2430A]"
                 }`}
                 onClick={(e) => e.stopPropagation()}
               >
-                {sendResult.message}
+                <span>{sendResult.message}</span>
+                {sendResult.type === "success" && sendResult.routineUrl && (
+                  <a
+                    href={sendResult.routineUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex w-fit items-center gap-1 rounded-full bg-[#0E6A37] px-3 py-1 text-[11px] font-semibold text-white transition hover:opacity-90"
+                  >
+                    <span>{t.openRoutineInHevy}</span>
+                    <ExternalLink className="h-[11px] w-[11px]" />
+                  </a>
+                )}
               </div>
             )}
 
@@ -996,6 +1127,7 @@ export default function HevyAppPage() {
 
             <button
               type="button"
+              onClick={() => setExpandedView("account")}
               aria-label={t.accountAria}
               className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[22px] bg-white text-[#0B0D17] transition hover:bg-white/80 active:scale-95"
             >
@@ -1125,13 +1257,34 @@ export default function HevyAppPage() {
                       const setsToUse =
                         workingSets.length > 0 ? workingSets : ex.sets;
                       const setCount = setsToUse.length;
-                      const repVal = setsToUse[0]?.reps ?? 10;
-                      const weightVal = setsToUse[0]?.weight_kg ?? 0;
+                      const firstSet = setsToUse[0];
 
                       const repReport = analytics?.exerciseReports.find(
                         (r) =>
                           r.exerciseTemplateId === ex.exercise_template_id
                       );
+                      const exType =
+                        ex.exerciseType ||
+                        repReport?.trackingType ||
+                        resolveExerciseTrackingType({
+                          title: ex.title,
+                          sets: ex.sets,
+                        });
+                      const setsRepsCell =
+                        exType === "duration"
+                          ? `${setCount} × ${firstSet?.duration_seconds ?? 45}${t.sec}`
+                          : `${setCount} × ${firstSet?.reps ?? 10}`;
+                      const weightCell =
+                        exType === "duration"
+                          ? t.timedLabel
+                          : exType === "reps_only"
+                          ? t.bwShort
+                          : isOptionalWeightType(exType)
+                          ? (firstSet?.weight_kg ?? 0) > 0
+                            ? `${formatWeightPrefix(exType)}${firstSet?.weight_kg} ${t.kg}`
+                            : t.bwShort
+                          : `${firstSet?.weight_kg ?? 0} ${t.kg}`;
+
                       const badge = getTargetBadgeForExercise(
                         ex.title,
                         ex.progression_rationale,
@@ -1167,10 +1320,10 @@ export default function HevyAppPage() {
                             </span>
                           </div>
                           <span className="w-[110px] shrink-0 whitespace-nowrap text-[15px] font-medium text-white">
-                            {setCount} × {repVal}
+                            {setsRepsCell}
                           </span>
                           <span className="w-[80px] shrink-0 whitespace-nowrap text-[15px] font-medium text-white">
-                            {weightVal} {t.kg}
+                            {weightCell}
                           </span>
                           <div className="flex w-[104px] shrink-0 justify-end">
                             <span
@@ -1193,13 +1346,24 @@ export default function HevyAppPage() {
 
                 {sendResult && (
                   <div
-                    className={`rounded-2xl px-4 py-2.5 text-sm font-medium ${
+                    className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-2.5 text-sm font-medium ${
                       sendResult.type === "success"
                         ? "bg-[#B9F2D2] text-[#0E6A37]"
                         : "bg-[#FFE3D2] text-[#B2430A]"
                     }`}
                   >
-                    {sendResult.message}
+                    <span>{sendResult.message}</span>
+                    {sendResult.type === "success" && sendResult.routineUrl && (
+                      <a
+                        href={sendResult.routineUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#0E6A37] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:opacity-90"
+                      >
+                        <span>{t.openRoutineInHevy}</span>
+                        <ExternalLink className="h-[13px] w-[13px]" />
+                      </a>
+                    )}
                   </div>
                 )}
 

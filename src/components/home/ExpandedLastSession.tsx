@@ -5,6 +5,12 @@ import { ChevronLeft, ExternalLink, TrendingUp } from "lucide-react";
 import { DetailedWorkoutView } from "@/app/api/hevy/workouts/route";
 import { DashboardAnalyticsPayload } from "@/lib/analytics/demo-data";
 import {
+  ExerciseTrackingType,
+  formatWeightPrefix,
+  isOptionalWeightType,
+  resolveExerciseTrackingType,
+} from "@/lib/hevy/exercise-types";
+import {
   cleanExerciseName,
   extractEquipmentFromTitle,
 } from "./shared";
@@ -22,17 +28,45 @@ export interface ExpandedLastSessionProps {
   onBack: () => void;
 }
 
-function inferEquipmentLabel(rawTitle: string): string {
+function inferEquipmentLabel(
+  rawTitle: string,
+  exType?: ExerciseTrackingType
+): string {
   const extracted = extractEquipmentFromTitle(rawTitle);
   if (extracted) return extracted;
   const lower = rawTitle.toLowerCase();
   if (lower.includes("barbell")) return "Barbell";
   if (lower.includes("dumbbell") || lower.includes("db")) return "Dumbbell";
-  if (lower.includes("cable") || lower.includes("pushdown") || lower.includes("pulldown") || lower.includes("face pull")) {
+  if (
+    lower.includes("cable") ||
+    lower.includes("pushdown") ||
+    lower.includes("pulldown") ||
+    lower.includes("face pull")
+  ) {
     if (lower.includes("seated cable row")) return "Bar grip";
     return "Cable";
   }
-  if (lower.includes("machine") || lower.includes("extension") || lower.includes("curl") || lower.includes("press") || lower.includes("calf")) {
+  if (
+    exType === "duration" ||
+    exType === "reps_only" ||
+    exType === "bodyweight_weighted" ||
+    exType === "bodyweight_assisted" ||
+    lower.includes("plank") ||
+    lower.includes("pull-up") ||
+    lower.includes("pull up") ||
+    lower.includes("dip") ||
+    lower.includes("push-up") ||
+    lower.includes("push up")
+  ) {
+    return "Bodyweight";
+  }
+  if (
+    lower.includes("machine") ||
+    lower.includes("extension") ||
+    lower.includes("curl") ||
+    lower.includes("press") ||
+    lower.includes("calf")
+  ) {
     return "Machine";
   }
   return "Barbell";
@@ -273,19 +307,62 @@ export function ExpandedLastSession({
             const report = analytics?.exerciseReports.find(
               (r) => r.exerciseTemplateId === ex.exercise_template_id
             );
+            const exType =
+              ex.exercise_type ||
+              report?.trackingType ||
+              resolveExerciseTrackingType({
+                title: ex.title,
+                sets: ex.sets,
+              });
             const e1rmChangePct = report?.e1rmChangePct ?? 0;
             const equipmentLabel = translateEquipment(
-              inferEquipmentLabel(ex.title),
+              inferEquipmentLabel(ex.title, exType),
               locale
             );
             const bestE1rmFormatted =
               Math.round((ex.best_e1rm_kg || 0) * 10) / 10;
 
             const weights = ex.sets.map((s) => s.weight_kg ?? 0);
+            const repsList = ex.sets.map((s) => s.reps ?? 0);
+            const durationsList = ex.sets.map((s) => s.duration_seconds ?? 0);
+
             const maxWeight =
               ex.max_weight_kg || Math.max(0, ...weights);
+            const maxReps = Math.max(0, ...repsList);
+            const totalReps = repsList.reduce((sum, r) => sum + r, 0);
+            const maxDuration = Math.max(0, ...durationsList);
+            const totalDuration = durationsList.reduce((sum, d) => sum + d, 0);
+
             const distinctWeights = new Set(weights);
             const hasMultipleDistinctWeights = distinctWeights.size > 1;
+            const distinctReps = new Set(repsList);
+            const distinctDurations = new Set(durationsList);
+
+            const headerSubtitle =
+              exType === "duration"
+                ? `${equipmentLabel} · ${totalDuration}${t.sec} ${t.totalLabel}`
+                : exType === "reps_only" ||
+                  (isOptionalWeightType(exType) && maxWeight === 0)
+                ? `${equipmentLabel} · ${totalReps} ${t.repsShort}`
+                : `${equipmentLabel} · ${Math.round(
+                    ex.exercise_volume_kg
+                  ).toLocaleString()} ${t.kg} ${t.volumeSuffix}`;
+
+            const rightPrimaryText =
+              exType === "duration"
+                ? `${maxDuration}${t.sec}`
+                : exType === "reps_only" ||
+                  (isOptionalWeightType(exType) && maxWeight === 0)
+                ? `${maxReps} ${t.repsShort}`
+                : `${bestE1rmFormatted} ${t.kg}`;
+
+            const deltaLabelPrefix =
+              exType === "duration"
+                ? t.bestHold
+                : exType === "reps_only" ||
+                  (isOptionalWeightType(exType) && maxWeight === 0)
+                ? t.bestSet
+                : "e1RM";
 
             return (
               <div
@@ -299,27 +376,29 @@ export function ExpandedLastSession({
                       {cleanExerciseName(ex.title)}
                     </span>
                     <span className="truncate text-[12px] font-normal text-[#5E6275]">
-                      {equipmentLabel} ·{" "}
-                      {Math.round(ex.exercise_volume_kg).toLocaleString()} {t.kg}{" "}
-                      {t.volumeSuffix}
+                      {headerSubtitle}
                     </span>
                   </div>
 
                   <div className="flex shrink-0 flex-col items-end whitespace-nowrap">
                     <span className="text-[15px] font-bold text-[#0B0D17]">
-                      {bestE1rmFormatted} {t.kg}
+                      {rightPrimaryText}
                     </span>
                     {e1rmChangePct > 0 ? (
                       <span className="text-[11px] font-semibold text-[#0E8A45]">
-                        e1RM +{e1rmChangePct}%
+                        {deltaLabelPrefix} +{e1rmChangePct}%
                       </span>
                     ) : e1rmChangePct < 0 ? (
                       <span className="text-[11px] font-semibold text-[#C2410C]">
-                        e1RM −{Math.abs(e1rmChangePct)}%
+                        {deltaLabelPrefix} −{Math.abs(e1rmChangePct)}%
                       </span>
                     ) : (
                       <span className="text-[11px] font-semibold text-[#5E6275]">
-                        {t.e1rmFlat}
+                        {exType === "duration"
+                          ? t.bestHold
+                          : exType === "reps_only"
+                          ? t.bestSet
+                          : t.e1rmFlat}
                       </span>
                     )}
                   </div>
@@ -329,31 +408,61 @@ export function ExpandedLastSession({
                 <div className="grid auto-cols-fr grid-flow-col gap-[6px]">
                   {ex.sets.map((s, sIdx) => {
                     const w = s.weight_kg ?? 0;
-                    const isTopWeightHighlight =
-                      maxWeight > 0 &&
-                      w === maxWeight &&
-                      (hasMultipleDistinctWeights || e1rmChangePct !== 0);
+                    const r = s.reps ?? 0;
+                    const dur = s.duration_seconds ?? 0;
+
+                    const isTopHighlight =
+                      exType === "duration"
+                        ? maxDuration > 0 &&
+                          dur === maxDuration &&
+                          (distinctDurations.size > 1 || e1rmChangePct !== 0)
+                        : exType === "reps_only" ||
+                          (isOptionalWeightType(exType) && maxWeight === 0)
+                        ? maxReps > 0 &&
+                          r === maxReps &&
+                          (distinctReps.size > 1 || e1rmChangePct !== 0)
+                        : maxWeight > 0 &&
+                          w === maxWeight &&
+                          (hasMultipleDistinctWeights || e1rmChangePct !== 0);
+
+                    const topText =
+                      exType === "duration"
+                        ? `${dur}${t.sec}`
+                        : exType === "reps_only"
+                        ? `${r}`
+                        : isOptionalWeightType(exType)
+                        ? w > 0
+                          ? `${formatWeightPrefix(exType)}${w} ${t.kg}`
+                          : t.bwShort
+                        : `${w} ${t.kg}`;
+
+                    const subText =
+                      exType === "duration"
+                        ? t.timedLabel
+                        : exType === "reps_only"
+                        ? t.repsShort
+                        : `× ${r}`;
 
                     return (
                       <div
                         key={sIdx}
                         className={`flex flex-col rounded-[12px] px-[10px] py-[8px] ${
-                          isTopWeightHighlight
+                          isTopHighlight
                             ? "bg-[#E5E7FF]"
                             : "bg-[#ECEEF3]"
                         }`}
                       >
                         <span
                           className={`whitespace-nowrap text-[13px] font-bold ${
-                            isTopWeightHighlight
+                            isTopHighlight
                               ? "text-[#2E3BFF]"
                               : "text-[#0B0D17]"
                           }`}
                         >
-                          {w} {t.kg}
+                          {topText}
                         </span>
                         <span className="whitespace-nowrap text-[12px] font-normal text-[#5E6275]">
-                          × {s.reps ?? 0}
+                          {subText}
                         </span>
                       </div>
                     );

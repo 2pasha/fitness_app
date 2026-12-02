@@ -2,7 +2,9 @@ import { getRuntimeConfig } from "@/lib/config";
 import {
   HevyExerciseTemplate,
   HevyRoutine,
+  HevyRoutineFolder,
   HevyRoutinePayload,
+  HevyWebhookSubscription,
   HevyWorkout,
   HevyWorkoutEvent,
 } from "./types";
@@ -45,7 +47,16 @@ export class HevyClient {
       );
     }
 
-    return res.json() as Promise<T>;
+    if (res.status === 204) {
+      return {} as T;
+    }
+
+    const text = await res.text();
+    if (!text) {
+      return {} as T;
+    }
+
+    return JSON.parse(text) as T;
   }
 
   async getWorkoutsCount(): Promise<number> {
@@ -62,6 +73,21 @@ export class HevyClient {
     return this.request(
       `/v1/workouts?page=${page}&pageSize=${Math.min(pageSize, 10)}`
     );
+  }
+
+  async getWorkoutById(workoutId: string): Promise<HevyWorkout> {
+    const data = await this.request<{ workout?: HevyWorkout } | HevyWorkout>(
+      `/v1/workouts/${encodeURIComponent(workoutId)}`
+    );
+    if (
+      data &&
+      typeof data === "object" &&
+      "workout" in data &&
+      data.workout
+    ) {
+      return data.workout;
+    }
+    return data as HevyWorkout;
   }
 
   async getAllWorkouts(maxPages = 15): Promise<HevyWorkout[]> {
@@ -121,6 +147,57 @@ export class HevyClient {
     return routines;
   }
 
+  async getRoutineFoldersPage(
+    page = 1,
+    pageSize = 10
+  ): Promise<{
+    page: number;
+    page_count: number;
+    routine_folders: HevyRoutineFolder[];
+  }> {
+    return this.request(
+      `/v1/routine_folders?page=${page}&pageSize=${Math.min(pageSize, 10)}`
+    );
+  }
+
+  async getAllRoutineFolders(maxPages = 10): Promise<HevyRoutineFolder[]> {
+    const folders: HevyRoutineFolder[] = [];
+    let page = 1;
+    let pageCount = 1;
+
+    while (page <= pageCount && page <= maxPages) {
+      const res = await this.getRoutineFoldersPage(page, 10);
+      folders.push(...(res.routine_folders || []));
+      pageCount = res.page_count || 1;
+      page++;
+    }
+
+    return folders;
+  }
+
+  async createRoutineFolder(title: string): Promise<HevyRoutineFolder> {
+    const res = await this.request<{
+      routine_folder?: HevyRoutineFolder | HevyRoutineFolder[];
+    }>("/v1/routine_folders", {
+      method: "POST",
+      body: JSON.stringify({ routine_folder: { title } }),
+    });
+
+    const folderObj = Array.isArray(res.routine_folder)
+      ? res.routine_folder[0]
+      : res.routine_folder;
+
+    if (!folderObj || folderObj.id === undefined || folderObj.id === null) {
+      throw new Error("Hevy API did not return a created routine_folder id");
+    }
+
+    return {
+      ...folderObj,
+      id: Number(folderObj.id),
+      index: Number(folderObj.index ?? 0),
+    };
+  }
+
   async getExerciseTemplatesPage(
     page = 1,
     pageSize = 100
@@ -132,6 +209,27 @@ export class HevyClient {
     return this.request(
       `/v1/exercise_templates?page=${page}&pageSize=${Math.min(pageSize, 100)}`
     );
+  }
+
+  async getExerciseTemplateById(
+    templateId: string
+  ): Promise<HevyExerciseTemplate | null> {
+    try {
+      const res = await this.request<
+        { exercise_template?: HevyExerciseTemplate } | HevyExerciseTemplate
+      >(`/v1/exercise_templates/${encodeURIComponent(templateId)}`);
+      if (
+        res &&
+        typeof res === "object" &&
+        "exercise_template" in res &&
+        res.exercise_template
+      ) {
+        return res.exercise_template;
+      }
+      return res as HevyExerciseTemplate;
+    } catch {
+      return null;
+    }
   }
 
   async getAllExerciseTemplates(
@@ -169,6 +267,77 @@ export class HevyClient {
     return this.request(`/v1/routines/${routineId}`, {
       method: "PUT",
       body: JSON.stringify({ routine: routineWithoutFolder }),
+    });
+  }
+
+  async getWebhookSubscription(): Promise<HevyWebhookSubscription | null> {
+    try {
+      const res = await this.request<
+        | { webhook?: { url?: string; authHeader?: string | null } }
+        | { url?: string; authHeader?: string | null }
+      >("/v1/webhook-subscription");
+
+      const sub =
+        res && typeof res === "object" && "webhook" in res && res.webhook
+          ? res.webhook
+          : (res as { url?: string; authHeader?: string | null });
+
+      if (!sub || !sub.url) return null;
+      return {
+        url: sub.url,
+        authHeader: sub.authHeader ?? null,
+      };
+    } catch (err) {
+      if (err instanceof Error && err.message.includes("(404")) {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  async createWebhookSubscription(
+    url: string,
+    authHeader?: string
+  ): Promise<HevyWebhookSubscription> {
+    const inner = {
+      url,
+      ...(authHeader ? { authHeader } : {}),
+    };
+
+    let res:
+      | { webhook?: { url?: string; authHeader?: string | null } }
+      | { url?: string; authHeader?: string | null };
+
+    try {
+      res = await this.request("/v1/webhook-subscription", {
+        method: "POST",
+        body: JSON.stringify({ webhook: inner }),
+      });
+    } catch (err) {
+      if (err instanceof Error && err.message.includes("(400")) {
+        res = await this.request("/v1/webhook-subscription", {
+          method: "POST",
+          body: JSON.stringify(inner),
+        });
+      } else {
+        throw err;
+      }
+    }
+
+    const sub =
+      res && typeof res === "object" && "webhook" in res && res.webhook
+        ? res.webhook
+        : (res as { url?: string; authHeader?: string | null });
+
+    return {
+      url: sub?.url || url,
+      authHeader: sub?.authHeader ?? (authHeader || null),
+    };
+  }
+
+  async deleteWebhookSubscription(): Promise<void> {
+    await this.request("/v1/webhook-subscription", {
+      method: "DELETE",
     });
   }
 }

@@ -7,6 +7,7 @@ import type {
   MovementPattern,
 } from "@/lib/analytics/demo-data";
 import type { ProposedRoutineExercise } from "@/lib/ai/coach";
+import type { ExerciseTrackingType } from "@/lib/hevy/exercise-types";
 import {
   cleanExerciseName,
   MobileBottomTabBar,
@@ -24,6 +25,8 @@ export interface SuggestedExercisePayload {
   setsCount: number;
   reps: number;
   weightKg: number;
+  durationSeconds?: number | null;
+  exerciseType?: ExerciseTrackingType;
   exerciseTemplateId: string;
 }
 
@@ -64,6 +67,8 @@ const DEFAULT_SUGGESTIONS: Record<
     setsCount: number;
     reps: number;
     weightKg: number;
+    durationSeconds?: number | null;
+    exerciseType?: ExerciseTrackingType;
     exerciseTemplateId: string;
     matchKeywords: string[];
   }
@@ -74,6 +79,7 @@ const DEFAULT_SUGGESTIONS: Record<
     setsCount: 3,
     reps: 12,
     weightKg: 30,
+    exerciseType: "weight_reps",
     exerciseTemplateId: "93A552C6",
     matchKeywords: ["pushdown", "tricep", "skullcrusher", "extension"],
   },
@@ -83,6 +89,7 @@ const DEFAULT_SUGGESTIONS: Record<
     setsCount: 3,
     reps: 12,
     weightKg: 30,
+    exerciseType: "weight_reps",
     exerciseTemplateId: "062AB91A",
     matchKeywords: ["calf"],
   },
@@ -92,15 +99,18 @@ const DEFAULT_SUGGESTIONS: Record<
     setsCount: 3,
     reps: 10,
     weightKg: 20,
+    exerciseType: "weight_reps",
     exerciseTemplateId: "4F942934",
     matchKeywords: ["preacher", "bicep", "curl"],
   },
   Abs: {
     title: "Plank",
-    displayText: "Plank · 3 × 45 s",
+    displayText: "Plank · 3 × 45s",
     setsCount: 3,
-    reps: 45,
+    reps: 0,
     weightKg: 0,
+    durationSeconds: 45,
+    exerciseType: "duration",
     exerciseTemplateId: "C6C9B8A0",
     matchKeywords: ["plank", "crunch", "ab ", "abs", "leg raise"],
   },
@@ -310,12 +320,23 @@ export function ExpandedMuscularLoad({
   }, [analytics]);
 
   const getSuggestionForMuscle = (muscleGroup: string) => {
-    const fallback = DEFAULT_SUGGESTIONS[muscleGroup] || {
+    const fallback: {
+      title: string;
+      displayText: string;
+      setsCount: number;
+      reps: number;
+      weightKg: number;
+      durationSeconds?: number | null;
+      exerciseType?: ExerciseTrackingType;
+      exerciseTemplateId: string;
+      matchKeywords: string[];
+    } = DEFAULT_SUGGESTIONS[muscleGroup] || {
       title: `${muscleGroup} Accessory`,
       displayText: `${muscleGroup} Accessory · 3 × 12`,
       setsCount: 3,
       reps: 12,
       weightKg: 20,
+      exerciseType: "weight_reps",
       exerciseTemplateId: `custom-${muscleGroup.toLowerCase()}`,
       matchKeywords: [muscleGroup.toLowerCase()],
     };
@@ -327,12 +348,25 @@ export function ExpandedMuscularLoad({
       );
       if (matchingReport) {
         const cleanTitle = cleanExerciseName(matchingReport.title);
+        const repType = matchingReport.trackingType || "weight_reps";
+        const dur =
+          matchingReport.nextTargetDurationSeconds ||
+          matchingReport.currentBestDurationSeconds ||
+          45;
         return {
           title: cleanTitle,
-          displayText: `${cleanTitle} · 3 × 10`,
+          displayText:
+            repType === "duration"
+              ? `${cleanTitle} · 3 × ${dur}s`
+              : `${cleanTitle} · 3 × 10`,
           setsCount: 3,
-          reps: 10,
-          weightKg: matchingReport.nextTargetWeightKg || 25,
+          reps: repType === "duration" ? 0 : 10,
+          weightKg:
+            repType === "duration" || repType === "reps_only"
+              ? 0
+              : matchingReport.nextTargetWeightKg || 25,
+          durationSeconds: repType === "duration" ? dur : null,
+          exerciseType: repType,
           exerciseTemplateId: matchingReport.exerciseTemplateId,
           matchKeywords: [cleanTitle.toLowerCase()],
         };
@@ -580,6 +614,8 @@ export function ExpandedMuscularLoad({
                               setsCount: suggestion.setsCount,
                               reps: suggestion.reps,
                               weightKg: suggestion.weightKg,
+                              durationSeconds: suggestion.durationSeconds,
+                              exerciseType: suggestion.exerciseType,
                               exerciseTemplateId: suggestion.exerciseTemplateId,
                             });
                           }}

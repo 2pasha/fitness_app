@@ -1,6 +1,10 @@
 import { GoogleGenAI } from "@google/genai";
 import { getRuntimeConfig } from "@/lib/config";
 import {
+  ExerciseTrackingType,
+  resolveExerciseTrackingType,
+} from "@/lib/hevy/exercise-types";
+import {
   classifyMovementPattern,
   DashboardAnalyticsPayload,
   ExerciseProgressionReport,
@@ -12,11 +16,13 @@ export interface ProposedRoutineSet {
   type: "warmup" | "normal" | "failure" | "dropset";
   weight_kg: number | null;
   reps: number | null;
+  duration_seconds?: number | null;
 }
 
 export interface ProposedRoutineExercise {
   exercise_template_id: string;
   title: string;
+  exerciseType?: ExerciseTrackingType;
   movementPattern?: MovementPattern;
   priorityBadge?: string | null;
   superset_id: number | null;
@@ -70,16 +76,18 @@ function buildDeterministicWorkoutPlan(
       ex.movementPattern ||
       report?.movementPattern ||
       classifyMovementPattern(ex.title, ex.primary_muscle_group || "other");
+    const trackingType =
+      ex.trackingType ||
+      report?.trackingType ||
+      resolveExerciseTrackingType({
+        title: ex.title,
+        sets: ex.target_sets,
+      });
 
     const isUnderworkedPattern = underworkedPatternSet.has(pattern);
 
     const latestWorkingSets =
       report?.latestSession?.sets.filter((s) => s.type !== "warmup") || [];
-
-    const targetWeight =
-      report?.nextTargetWeightKg ??
-      ex.target_sets.find((s) => s.type !== "warmup")?.weight_kg ??
-      40;
 
     const workingSetCount = isShortSession
       ? 2
@@ -88,44 +96,124 @@ function buildDeterministicWorkoutPlan(
           ex.target_sets.filter((s) => s.type !== "warmup").length || 3
         );
 
-    const lastReps =
-      latestWorkingSets[0]?.reps ?? ex.target_rep_min ?? 8;
-    const didGraduateWeight =
-      report && targetWeight > (report.currentMaxWeightKg || 0);
-    const targetRep = didGraduateWeight
-      ? ex.target_rep_min
-      : Math.min(ex.target_rep_max, lastReps + 1);
-
     const sets: ProposedRoutineSet[] = [];
-    if (ex.index <= 1 && targetWeight >= 40) {
-      sets.push({
-        type: "warmup",
-        weight_kg: Math.round((targetWeight * 0.6) / 2.5) * 2.5,
-        reps: 8,
-      });
-    }
+    let notesTargetText = "";
+    let rationale = "";
 
-    for (let i = 0; i < workingSetCount; i++) {
-      sets.push({
-        type: "normal",
-        weight_kg: targetWeight,
-        reps: targetRep,
-      });
-    }
+    if (trackingType === "duration") {
+      const lastDuration =
+        latestWorkingSets[0]?.duration_seconds ??
+        ex.target_sets.find((s) => s.type !== "warmup")?.duration_seconds ??
+        45;
+      const targetDuration =
+        report?.nextTargetDurationSeconds ?? Math.max(15, lastDuration + 5);
 
-    const rationale =
-      locale === "uk"
-        ? didGraduateWeight
-          ? `Усі робочі підходи досягли верхньої межі повторень. Підвищуємо вагу до ${targetWeight} кг на ${workingSetCount} × ${targetRep}.`
-          : `Останній робочий підхід: ${
-              report?.latestSession?.topSetSummary || `${targetWeight} кг`
-            }. Залишаємо ${targetWeight} кг і цілимось у ${targetRep} повторень.`
-        : report?.recommendationReason ||
-          `Target ${workingSetCount} working sets in the ${ex.target_rep_min}–${ex.target_rep_max} rep window @ RPE ${ex.target_rpe}.`;
+      for (let i = 0; i < workingSetCount; i++) {
+        sets.push({
+          type: "normal",
+          weight_kg: null,
+          reps: null,
+          duration_seconds: targetDuration,
+        });
+      }
+
+      notesTargetText = `AI Target: ${targetDuration}s × ${workingSetCount} sets`;
+      rationale =
+        locale === "uk"
+          ? `Останній підхід: ${
+              report?.latestSession?.topSetSummary || `${lastDuration} с`
+            }. Ціль на сьогодні — утримання ${targetDuration} с (${workingSetCount} підходи).`
+          : report?.recommendationReason ||
+            `Target ${workingSetCount} sets of ${targetDuration}s hold.`;
+    } else if (trackingType === "reps_only") {
+      const lastReps =
+        latestWorkingSets[0]?.reps ?? ex.target_rep_min ?? 8;
+      const targetRep = Math.min(ex.target_rep_max || 20, lastReps + 1);
+
+      for (let i = 0; i < workingSetCount; i++) {
+        sets.push({
+          type: "normal",
+          weight_kg: null,
+          reps: targetRep,
+          duration_seconds: null,
+        });
+      }
+
+      notesTargetText = `AI Target: ${targetRep} reps (BW)`;
+      rationale =
+        locale === "uk"
+          ? `Останній робочий підхід: ${
+              report?.latestSession?.topSetSummary || `${lastReps} повт.`
+            }. Працюємо з власною вагою — ціль ${targetRep} повт.`
+          : report?.recommendationReason ||
+            `Target ${workingSetCount} bodyweight sets of ${targetRep} reps.`;
+    } else {
+      const fallbackWeight =
+        ex.target_sets.find((s) => s.type !== "warmup")?.weight_kg ?? null;
+      const rawTargetWeight =
+        report?.nextTargetWeightKg ??
+        fallbackWeight ??
+        (trackingType === "weight_reps" ? 40 : null);
+      const targetWeight =
+        rawTargetWeight !== null &&
+        rawTargetWeight !== undefined &&
+        Number(rawTargetWeight) > 0
+          ? Number(rawTargetWeight)
+          : trackingType === "weight_reps"
+          ? 20
+          : null;
+
+      const lastReps =
+        latestWorkingSets[0]?.reps ?? ex.target_rep_min ?? 8;
+      const didGraduateWeight =
+        report &&
+        targetWeight !== null &&
+        targetWeight > (report.currentMaxWeightKg || 0);
+      const targetRep = didGraduateWeight
+        ? ex.target_rep_min
+        : Math.min(ex.target_rep_max, lastReps + 1);
+
+      if (
+        trackingType === "weight_reps" &&
+        ex.index <= 1 &&
+        targetWeight !== null &&
+        targetWeight >= 40
+      ) {
+        sets.push({
+          type: "warmup",
+          weight_kg: Math.round((targetWeight * 0.6) / 2.5) * 2.5,
+          reps: 8,
+          duration_seconds: null,
+        });
+      }
+
+      for (let i = 0; i < workingSetCount; i++) {
+        sets.push({
+          type: "normal",
+          weight_kg: targetWeight,
+          reps: targetRep,
+          duration_seconds: null,
+        });
+      }
+
+      const weightText =
+        targetWeight !== null ? `${targetWeight}kg` : "BW";
+      notesTargetText = `AI Target: ${weightText} × ${targetRep} (RPE ${ex.target_rpe})`;
+      rationale =
+        locale === "uk"
+          ? didGraduateWeight
+            ? `Усі робочі підходи досягли верхньої межі повторень. Підвищуємо вагу до ${targetWeight} кг на ${workingSetCount} × ${targetRep}.`
+            : `Останній робочий підхід: ${
+                report?.latestSession?.topSetSummary || `${weightText}`
+              }. Ціль — ${targetRep} повторень.`
+          : report?.recommendationReason ||
+            `Target ${workingSetCount} working sets in the ${ex.target_rep_min}–${ex.target_rep_max} rep window @ RPE ${ex.target_rpe}.`;
+    }
 
     return {
       exercise_template_id: ex.exercise_template_id,
       title: ex.title,
+      exerciseType: trackingType,
       movementPattern: pattern,
       priorityBadge: isUnderworkedPattern
         ? `Priority Pattern (${pattern} was under-worked in last 3 sessions)`
@@ -134,9 +222,7 @@ function buildDeterministicWorkoutPlan(
       rest_seconds: isShortSession
         ? Math.min(90, ex.rest_seconds)
         : ex.rest_seconds || 90,
-      notes: `${
-        ex.notes ? ex.notes + " | " : ""
-      }AI Target: ${targetWeight}kg × ${targetRep} (RPE ${ex.target_rpe})`,
+      notes: `${ex.notes ? ex.notes + " | " : ""}${notesTargetText}`,
       progression_rationale: rationale,
       sets,
     };
@@ -179,21 +265,45 @@ function buildDeterministicWorkoutPlan(
         );
 
       if (candidate) {
-        const w = candidate.nextTargetWeightKg || candidate.currentMaxWeightKg || 25;
+        const candidateType =
+          candidate.trackingType ||
+          resolveExerciseTrackingType({ title: candidate.title });
+        const candidateSets: ProposedRoutineSet[] =
+          candidateType === "duration"
+            ? Array.from({ length: 3 }, () => ({
+                type: "normal" as const,
+                weight_kg: null,
+                reps: null,
+                duration_seconds: candidate.nextTargetDurationSeconds || 45,
+              }))
+            : candidateType === "reps_only"
+            ? Array.from({ length: 3 }, () => ({
+                type: "normal" as const,
+                weight_kg: null,
+                reps: 10,
+                duration_seconds: null,
+              }))
+            : Array.from({ length: 3 }, () => ({
+                type: "normal" as const,
+                weight_kg:
+                  candidate.nextTargetWeightKg ||
+                  candidate.currentMaxWeightKg ||
+                  (candidateType === "weight_reps" ? 25 : null),
+                reps: 10,
+                duration_seconds: null,
+              }));
+
         exercises.push({
           exercise_template_id: candidate.exerciseTemplateId,
           title: candidate.title,
+          exerciseType: candidateType,
           movementPattern: candidate.movementPattern,
           priorityBadge: `Added to Balance Last 3 Full Body Workouts (${missingPattern})`,
           superset_id: null,
           rest_seconds: 90,
           notes: `Added to top up ${missingPattern} volume across your 3-workout Full Body cycle`,
           progression_rationale: `${missingPattern} only had limited volume across your last 3 workouts. ${candidate.recommendationReason}`,
-          sets: [
-            { type: "normal", weight_kg: w, reps: 10 },
-            { type: "normal", weight_kg: w, reps: 10 },
-            { type: "normal", weight_kg: w, reps: 10 },
-          ],
+          sets: candidateSets,
         });
         presentPatterns.add(missingPattern);
       }
@@ -300,11 +410,13 @@ export async function generatePreWorkoutPlan(params: {
           exercise_template_id: rep.exerciseTemplateId,
           title: rep.title,
           primaryMuscleGroup: rep.primaryMuscleGroup,
+          trackingType: rep.trackingType || "weight_reps",
           movementPattern: rep.movementPattern,
           status: rep.status,
           e1rmChangePct: rep.e1rmChangePct,
           latestSession: rep.latestSession,
           suggestedNextWeightKg: rep.nextTargetWeightKg,
+          suggestedNextDurationSeconds: rep.nextTargetDurationSeconds ?? null,
           suggestedNextReps: rep.nextTargetReps,
           deterministicReason: rep.recommendationReason,
         })
@@ -313,14 +425,14 @@ export async function generatePreWorkoutPlan(params: {
 
     const languageInstruction =
       locale === "uk"
-        ? `\n7. LANGUAGE REQUIREMENT: Write "coachingReply", "workoutPlan.notes", each exercise's "notes", "progression_rationale", and "priorityBadge" in natural Ukrainian (українською мовою). Keep exercise "title" and "exercise_template_id" matching the Hevy template names so they map cleanly.`
+        ? `\n8. LANGUAGE REQUIREMENT: Write "coachingReply", "workoutPlan.notes", each exercise's "notes", "progression_rationale", and "priorityBadge" in natural Ukrainian (українською мовою). Keep exercise "title" and "exercise_template_id" matching the Hevy template names so they map cleanly.`
         : "";
 
     const systemPrompt = `You are an elite evidence-based strength & hypertrophy AI coach integrated with the user's Hevy workout app.
 The user trains using a Full Body A/B/C rotation (rotating 2-3 different Full Body sessions across the week).
 Your job is to:
 1. Directly analyze their LAST 3 WORKOUTS (even if they were logged without a saved Hevy routine).
-2. Avoid repeating the exact heavy variations from their most recent workout (#1), while cycling back to the variations from 3 workouts ago (or the selected base variation) and applying progressive overload (+weight or +1 rep).
+2. Avoid repeating the exact heavy variations from their most recent workout (#1), while cycling back to the variations from 3 workouts ago (or the selected base variation) and applying progressive overload (+weight, +1 rep, or +seconds).
 3. Ensure today's Full Body session balances all major movement patterns:
    - "Knee-Dominant (Quads)"
    - "Hip-Hinge (Posterior)"
@@ -330,10 +442,15 @@ Your job is to:
    - "Vertical Pull (Lats)"
    - "Arms & Core (Accessory)"
 4. Check "underworkedMusclesLast3Workouts" and "underworkedPatternsLast3Workouts". Prioritize those patterns early in the workout or include a known exercise from "availableKnownExercisesFromHistory" (using its exact exercise_template_id!) so the 3-workout cycle is completely balanced.
-5. IMPORTANT: Only use valid "exercise_template_id" values present in "scheduledBaseVariationForToday" or "availableKnownExercisesFromHistory".${languageInstruction}
-6. Return strictly valid JSON matching this schema:
+5. IMPORTANT: Only use valid "exercise_template_id" values present in "scheduledBaseVariationForToday" or "availableKnownExercisesFromHistory".
+6. Respect each exercise's "trackingType":
+   - For "reps_only" (e.g., pull-ups, dips, push-ups): set "weight_kg": null, "duration_seconds": null, "reps": <integer>.
+   - For "duration" (e.g., plank, dead hang, wall sit): set "weight_kg": null, "reps": null, "duration_seconds": <seconds integer>.
+   - For "bodyweight_weighted" / "bodyweight_assisted": set "weight_kg": <number | null>, "reps": <integer>, "duration_seconds": null.
+   - For "weight_reps": set "weight_kg": <number>, "reps": <integer>, "duration_seconds": null.${languageInstruction}
+7. Return strictly valid JSON matching this schema:
 {
-  "coachingReply": "Markdown explanation analyzing their last 3 Full Body workouts, highlighting which muscle groups/patterns were under-worked, and explaining today's exercise & weight/rep targets",
+  "coachingReply": "Markdown explanation analyzing their last 3 Full Body workouts, highlighting which muscle groups/patterns were under-worked, and explaining today's exercise & weight/rep/duration targets",
   "workoutPlan": {
     "title": "⚡ Today's AI Workout — Full Body",
     "baseRoutineTitle": "string",
@@ -343,15 +460,16 @@ Your job is to:
       {
         "exercise_template_id": "string",
         "title": "string",
+        "exerciseType": "weight_reps | reps_only | bodyweight_weighted | bodyweight_assisted | duration",
         "movementPattern": "Knee-Dominant (Quads) | Hip-Hinge (Posterior) | Horizontal Push (Chest) | Vertical Push (Shoulders) | Horizontal Pull (Upper Back) | Vertical Pull (Lats) | Arms & Core (Accessory)",
         "priorityBadge": "Optional badge string if this exercise addresses an under-worked muscle/pattern from the last 3 workouts, else null",
         "superset_id": null,
         "rest_seconds": 120,
         "notes": "Coaching cue + target RPE to display inside Hevy",
-        "progression_rationale": "1-sentence explanation of why this weight/rep target was chosen vs the last time they did this lift",
+        "progression_rationale": "1-sentence explanation of why this weight/rep/duration target was chosen vs the last time they did this lift",
         "sets": [
-          { "type": "warmup", "weight_kg": 60, "reps": 8 },
-          { "type": "normal", "weight_kg": 85, "reps": 8 }
+          { "type": "warmup", "weight_kg": 60, "reps": 8, "duration_seconds": null },
+          { "type": "normal", "weight_kg": 85, "reps": 8, "duration_seconds": null }
         ]
       }
     ]
@@ -387,11 +505,83 @@ Your job is to:
       return fallback;
     }
 
+    const routineExByTemplate = new Map(
+      targetRoutine.exercises.map((ex) => [ex.exercise_template_id, ex])
+    );
+
+    const sanitizedExercises: ProposedRoutineExercise[] = (
+      parsed.workoutPlan.exercises as ProposedRoutineExercise[]
+    ).map((ex) => {
+      const rep = reportsByTemplate.get(ex.exercise_template_id);
+      const baseEx = routineExByTemplate.get(ex.exercise_template_id);
+      const resolvedType = resolveExerciseTrackingType({
+        templateType:
+          rep?.trackingType || baseEx?.trackingType || ex.exerciseType,
+        title: ex.title,
+        sets: ex.sets,
+      });
+
+      const sanitizedSets: ProposedRoutineSet[] = (ex.sets || []).map((s) => {
+        if (resolvedType === "duration") {
+          const dur =
+            Number(s.duration_seconds || 0) > 0
+              ? Math.round(Number(s.duration_seconds))
+              : rep?.nextTargetDurationSeconds || 45;
+          return {
+            type: s.type || "normal",
+            weight_kg: null,
+            reps: null,
+            duration_seconds: dur,
+          };
+        }
+        if (resolvedType === "reps_only") {
+          return {
+            type: s.type || "normal",
+            weight_kg: null,
+            reps: Math.max(1, Math.round(Number(s.reps || 10))),
+            duration_seconds: null,
+          };
+        }
+        if (
+          resolvedType === "bodyweight_weighted" ||
+          resolvedType === "bodyweight_assisted"
+        ) {
+          const w =
+            s.weight_kg !== null &&
+            s.weight_kg !== undefined &&
+            Number(s.weight_kg) > 0
+              ? Number(s.weight_kg)
+              : null;
+          return {
+            type: s.type || "normal",
+            weight_kg: w,
+            reps: Math.max(1, Math.round(Number(s.reps || 8))),
+            duration_seconds: null,
+          };
+        }
+        return {
+          type: s.type || "normal",
+          weight_kg:
+            s.weight_kg !== null && s.weight_kg !== undefined
+              ? Number(s.weight_kg)
+              : 0,
+          reps: Math.max(1, Math.round(Number(s.reps || 8))),
+          duration_seconds: null,
+        };
+      });
+
+      return {
+        ...ex,
+        exerciseType: resolvedType,
+        sets: sanitizedSets,
+      };
+    });
+
     const patternsIncluded = Array.from(
       new Set(
-        parsed.workoutPlan.exercises
+        sanitizedExercises
           .map(
-            (e: ProposedRoutineExercise) =>
+            (e) =>
               e.movementPattern || classifyMovementPattern(e.title, "other")
           )
           .filter(Boolean)
@@ -403,6 +593,7 @@ Your job is to:
       coachingReply: parsed.coachingReply || fallback.coachingReply,
       workoutPlan: {
         ...parsed.workoutPlan,
+        exercises: sanitizedExercises,
         patternsIncluded,
       },
     };

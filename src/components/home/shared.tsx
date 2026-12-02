@@ -9,7 +9,8 @@ export type ExpandedViewType =
   | "weekly_goal"
   | "muscular_load"
   | "today_plan"
-  | "last_session";
+  | "last_session"
+  | "account";
 
 export function LanguageToggle({ compact = false }: { compact?: boolean }) {
   const { locale, setLocale } = useI18n();
@@ -221,6 +222,9 @@ export function getTargetBadgeForExercise(
     t.includes("tricep")
   ) {
     return { label: "Catch-up", tone: "orange" };
+  }
+  if (r.includes("+5s") || r.includes("+10s") || r.includes("aim for") && r.includes("s ")) {
+    return { label: "+5s", tone: "green" };
   }
   if (r.includes("increase load") || r.includes("+2.5kg") || r.includes("+2.5 kg")) {
     return { label: "+2.5 kg", tone: "green" };

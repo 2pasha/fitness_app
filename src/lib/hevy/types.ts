@@ -62,6 +62,19 @@ export interface HevyRoutine {
   exercises: HevyRoutineExercise[];
 }
 
+export interface HevyRoutineFolder {
+  id: number;
+  index: number;
+  title: string;
+  updated_at?: string;
+  created_at?: string;
+}
+
+export interface HevyWebhookSubscription {
+  url: string;
+  authHeader?: string | null;
+}
+
 export interface HevyExerciseTemplate {
   id: string;
   title: string;

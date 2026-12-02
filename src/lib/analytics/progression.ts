@@ -1,5 +1,10 @@
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 import {
+  ExerciseTrackingType,
+  formatTopSetSummary,
+  resolveExerciseTrackingType,
+} from "@/lib/hevy/exercise-types";
+import {
   classifyMovementPattern,
   DashboardAnalyticsPayload,
   ExerciseProgressionReport,
@@ -153,12 +158,19 @@ export async function buildDashboardAnalytics(): Promise<DashboardAnalyticsPaylo
           const tpl = templateMap.get(re.exercise_template_id);
           const title = re.title || tpl?.title || "Exercise";
           const primaryMuscle = tpl?.primary_muscle_group || "other";
+          const targetSets = Array.isArray(re.target_sets) ? re.target_sets : [];
+          const trackingType = resolveExerciseTrackingType({
+            templateType: tpl?.type,
+            title,
+            sets: targetSets,
+          });
           return {
             id: re.id,
             exercise_template_id: re.exercise_template_id,
             index: re.index,
             title,
             primary_muscle_group: primaryMuscle,
+            trackingType,
             movementPattern: classifyMovementPattern(title, primaryMuscle),
             rest_seconds: re.rest_seconds ?? 90,
             notes: re.notes,
@@ -167,7 +179,7 @@ export async function buildDashboardAnalytics(): Promise<DashboardAnalyticsPaylo
             weight_increment_kg: Number(re.weight_increment_kg ?? 2.5),
             target_rpe: Number(re.target_rpe ?? 8.5),
             progression_rule: re.progression_rule || "double_progression",
-            target_sets: Array.isArray(re.target_sets) ? re.target_sets : [],
+            target_sets: targetSets,
           };
         }),
       };
@@ -212,24 +224,63 @@ export async function buildDashboardAnalytics(): Promise<DashboardAnalyticsPaylo
           type: s.type,
           weight_kg: s.weight_kg !== null ? Number(s.weight_kg) : null,
           reps: s.reps !== null ? Number(s.reps) : null,
+          duration_seconds:
+            s.duration_seconds !== null && s.duration_seconds !== undefined
+              ? Number(s.duration_seconds)
+              : null,
           rpe: s.rpe !== null ? Number(s.rpe) : null,
           e1rm_kg: Number(s.e1rm_kg || 0),
           is_pr: Boolean(s.is_pr),
         };
       });
 
-    const workingSets = sets.filter((s) => s.type !== "warmup");
-    const topSet =
-      workingSets.reduce(
-        (best, cur) => (cur.e1rm_kg > (best?.e1rm_kg || 0) ? cur : best),
-        workingSets[0]
-      ) || sets[0];
+    const tpl = templateMap.get(we.exercise_template_id);
+    const trackingType = resolveExerciseTrackingType({
+      templateType: tpl?.type,
+      title: we.title || tpl?.title,
+      sets,
+    });
 
-    const topSetSummary = topSet
-      ? `${topSet.weight_kg ?? 0} kg × ${topSet.reps ?? 0}${
-          topSet.rpe ? ` @ RPE ${topSet.rpe}` : ""
-        }`
-      : "No working sets";
+    const workingSets = sets.filter((s) => s.type !== "warmup");
+    const setsForBest = workingSets.length > 0 ? workingSets : sets;
+
+    const bestReps = setsForBest.reduce(
+      (max, s) => Math.max(max, Number(s.reps || 0)),
+      0
+    );
+    const totalReps = setsForBest.reduce(
+      (sum, s) => sum + Number(s.reps || 0),
+      0
+    );
+    const bestDurationSeconds = setsForBest.reduce(
+      (max, s) => Math.max(max, Number(s.duration_seconds || 0)),
+      0
+    );
+    const totalDurationSeconds = setsForBest.reduce(
+      (sum, s) => sum + Number(s.duration_seconds || 0),
+      0
+    );
+
+    const topSet =
+      trackingType === "duration"
+        ? setsForBest.reduce(
+            (best, cur) =>
+              (cur.duration_seconds ?? 0) > (best?.duration_seconds ?? 0)
+                ? cur
+                : best,
+            setsForBest[0]
+          )
+        : trackingType === "reps_only"
+        ? setsForBest.reduce(
+            (best, cur) => ((cur.reps ?? 0) > (best?.reps ?? 0) ? cur : best),
+            setsForBest[0]
+          )
+        : setsForBest.reduce(
+            (best, cur) => (cur.e1rm_kg > (best?.e1rm_kg || 0) ? cur : best),
+            setsForBest[0]
+          );
+
+    const topSetSummary = formatTopSetSummary(topSet, trackingType);
 
     const point: ExerciseSessionPoint = {
       workoutId: w.id,
@@ -238,6 +289,10 @@ export async function buildDashboardAnalytics(): Promise<DashboardAnalyticsPaylo
       bestE1rmKg: Number(we.best_e1rm_kg || 0),
       maxWeightKg: Number(we.max_weight_kg || 0),
       volumeKg: Number(we.exercise_volume_kg || 0),
+      bestReps,
+      totalReps,
+      bestDurationSeconds,
+      totalDurationSeconds,
       avgRpe: we.avg_rpe !== null ? Number(we.avg_rpe) : null,
       topSetSummary,
       sets,
@@ -270,21 +325,30 @@ export async function buildDashboardAnalytics(): Promise<DashboardAnalyticsPaylo
           type: s.type,
           weight_kg: s.weight_kg !== null ? Number(s.weight_kg) : null,
           reps: s.reps !== null ? Number(s.reps) : null,
+          duration_seconds:
+            s.duration_seconds !== null && s.duration_seconds !== undefined
+              ? Number(s.duration_seconds)
+              : null,
           rpe: s.rpe !== null ? Number(s.rpe) : null,
         }));
+
+      const trackingType = resolveExerciseTrackingType({
+        templateType: tpl?.type,
+        title,
+        sets,
+      });
 
       const workingSets = sets.filter((s) => s.type !== "warmup");
       const topSet = workingSets[0] || sets[0];
       const topSetSummary = topSet
-        ? `${topSet.weight_kg ?? 0} kg × ${topSet.reps ?? 0}${
-            topSet.rpe ? ` @ RPE ${topSet.rpe}` : ""
-          }`
+        ? formatTopSetSummary(topSet, trackingType)
         : "N/A";
 
       return {
         exercise_template_id: we.exercise_template_id,
         title,
         primary_muscle_group: primaryMuscle,
+        trackingType,
         movementPattern: pattern,
         working_sets_count: Number(
           we.working_sets_count || workingSets.length || 0
@@ -397,6 +461,11 @@ export async function buildDashboardAnalytics(): Promise<DashboardAnalyticsPaylo
       exTitle,
       primaryMuscleGroup
     );
+    const trackingType: ExerciseTrackingType = resolveExerciseTrackingType({
+      templateType: tpl?.type,
+      title: exTitle,
+      sets: latest?.sets,
+    });
 
     const rule = ruleByTemplateId.get(templateId) || {
       minRep: 8,
@@ -405,14 +474,42 @@ export async function buildDashboardAnalytics(): Promise<DashboardAnalyticsPaylo
       targetRpe: 8.5,
     };
 
+    const baselineIdx = Math.max(0, recentHistory.length - 4);
+    const baselinePoint = recentHistory[baselineIdx] || null;
+
     let status: ProgressionStatus = "building_baseline";
     let e1rmChangePct = 0;
     const currentBestE1rmKg = latest?.bestE1rmKg || 0;
-    const baselineIdx = Math.max(0, recentHistory.length - 4);
-    const previousE1rmKg =
-      recentHistory[baselineIdx]?.bestE1rmKg || currentBestE1rmKg;
+    const previousE1rmKg = baselinePoint?.bestE1rmKg || currentBestE1rmKg;
+    const currentBestReps = latest?.bestReps || 0;
+    const currentBestDurationSeconds = latest?.bestDurationSeconds || 0;
 
-    if (recentHistory.length >= 2 && previousE1rmKg > 0) {
+    if (trackingType === "duration") {
+      const prevDur = baselinePoint?.bestDurationSeconds || currentBestDurationSeconds;
+      if (recentHistory.length >= 2 && prevDur > 0) {
+        e1rmChangePct =
+          Math.round(((currentBestDurationSeconds - prevDur) / prevDur) * 1000) / 10;
+        if (e1rmChangePct >= 2) status = "progressing";
+        else if (e1rmChangePct <= -5) status = "regressing";
+        else if (recentHistory.length >= 3) status = "plateaued";
+        else status = "progressing";
+      }
+    } else if (
+      trackingType === "reps_only" ||
+      ((trackingType === "bodyweight_weighted" ||
+        trackingType === "bodyweight_assisted") &&
+        (latest?.maxWeightKg || 0) === 0)
+    ) {
+      const prevReps = baselinePoint?.bestReps || currentBestReps;
+      if (recentHistory.length >= 2 && prevReps > 0) {
+        e1rmChangePct =
+          Math.round(((currentBestReps - prevReps) / prevReps) * 1000) / 10;
+        if (e1rmChangePct >= 3) status = "progressing";
+        else if (e1rmChangePct <= -5) status = "regressing";
+        else if (recentHistory.length >= 3) status = "plateaued";
+        else status = "progressing";
+      }
+    } else if (recentHistory.length >= 2 && previousE1rmKg > 0) {
       e1rmChangePct =
         Math.round(
           ((currentBestE1rmKg - previousE1rmKg) / previousE1rmKg) * 1000
@@ -433,47 +530,97 @@ export async function buildDashboardAnalytics(): Promise<DashboardAnalyticsPaylo
       (s) => s.type !== "warmup"
     );
     const setCount = Math.max(2, latestWorkingSets.length || 3);
-    const lastWeight = latest?.maxWeightKg || 20;
-    const allHitMaxReps =
-      latestWorkingSets.length > 0 &&
-      latestWorkingSets.every((s) => (s.reps || 0) >= rule.maxRep);
 
-    let nextTargetWeightKg = lastWeight;
+    let nextTargetWeightKg = 0;
+    let nextTargetDurationSeconds: number | null = null;
     let nextTargetReps = `${setCount} × ${rule.minRep}–${rule.maxRep}`;
+    let progressMetricLabel = "e1RM";
     let recommendationReason = "";
 
-    if (allHitMaxReps && (latest?.avgRpe ?? 8) <= rule.targetRpe + 0.5) {
-      nextTargetWeightKg = lastWeight + rule.incKg;
-      nextTargetReps = `${setCount} × ${rule.minRep}–${rule.minRep + 1}`;
-      recommendationReason = `All ${latestWorkingSets.length} working sets reached ${rule.maxRep}+ reps at ${lastWeight}kg. Increase load by +${rule.incKg}kg to ${nextTargetWeightKg}kg and build from ${rule.minRep} reps.`;
-    } else if (status === "plateaued") {
-      nextTargetWeightKg = lastWeight;
-      const targetRep = Math.min(
-        rule.maxRep,
-        (latestWorkingSets[0]?.reps || rule.minRep) + 1
-      );
-      nextTargetReps = `${setCount} × ${targetRep}`;
-      recommendationReason = `Performance held steady around ${lastWeight}kg for the last 3 exposures. Keep ${lastWeight}kg and aim for +1 rep on your first two sets.`;
-    } else if (status === "regressing") {
-      nextTargetWeightKg = lastWeight;
-      nextTargetReps = `${setCount} × ${rule.minRep}–${rule.maxRep}`;
-      recommendationReason = `Recent e1RM dipped (${e1rmChangePct}%). Consolidate technique at ${lastWeight}kg stopping at RPE ${rule.targetRpe}.`;
+    if (trackingType === "duration") {
+      progressMetricLabel = "Best hold";
+      const lastBestDur = currentBestDurationSeconds || 45;
+      const targetDur =
+        status === "regressing" ? lastBestDur : lastBestDur + 5;
+      nextTargetWeightKg = 0;
+      nextTargetDurationSeconds = targetDur;
+      nextTargetReps = `${setCount} × ${targetDur}s`;
+      if (status === "regressing") {
+        recommendationReason = `Recent hold time dipped (${e1rmChangePct}%). Consolidate clean form at ${lastBestDur}s across ${setCount} sets.`;
+      } else if (status === "plateaued") {
+        recommendationReason = `Hold duration held steady around ${lastBestDur}s. Aim for +5s to ${targetDur}s on your working sets.`;
+      } else {
+        recommendationReason = `Last session best hold: ${
+          latest?.topSetSummary || `${lastBestDur}s`
+        }. Aim for ${targetDur}s across ${setCount} working sets (+5s).`;
+      }
+    } else if (
+      trackingType === "reps_only" ||
+      ((trackingType === "bodyweight_weighted" ||
+        trackingType === "bodyweight_assisted") &&
+        (latest?.maxWeightKg || 0) === 0)
+    ) {
+      progressMetricLabel = "Best set";
+      const lastRep = latestWorkingSets[0]?.reps || currentBestReps || 10;
+      const targetRep = status === "regressing" ? lastRep : lastRep + 1;
+      nextTargetWeightKg = 0;
+      nextTargetDurationSeconds = null;
+      nextTargetReps = `${setCount} × ${targetRep} reps`;
+      if (status === "regressing") {
+        recommendationReason = `Recent reps dipped (${e1rmChangePct}%). Consolidate clean bodyweight reps around ${lastRep} reps.`;
+      } else if (status === "plateaued") {
+        recommendationReason = `Bodyweight reps held steady around ${lastRep}. Aim for +1 rep to ${targetRep} reps on your first two sets.`;
+      } else {
+        recommendationReason = `Last session top set: ${
+          latest?.topSetSummary || `${lastRep} reps`
+        }. Aim for +1 rep (${targetRep} reps) across ${setCount} working sets.`;
+      }
     } else {
-      nextTargetWeightKg = lastWeight;
-      const nextRep = Math.min(
-        rule.maxRep,
-        (latestWorkingSets[0]?.reps || rule.minRep) + 1
-      );
-      nextTargetReps = `${setCount} × ${nextRep}`;
-      recommendationReason = `Last session top set: ${
-        latest?.topSetSummary || "N/A"
-      }. Stay at ${lastWeight}kg and aim for ${nextRep} reps across ${setCount} working sets.`;
+      const lastWeight = latest?.maxWeightKg || 20;
+      const allHitMaxReps =
+        latestWorkingSets.length > 0 &&
+        latestWorkingSets.every((s) => (s.reps || 0) >= rule.maxRep);
+
+      if (allHitMaxReps && (latest?.avgRpe ?? 8) <= rule.targetRpe + 0.5) {
+        nextTargetWeightKg =
+          trackingType === "bodyweight_assisted"
+            ? Math.max(0, lastWeight - rule.incKg)
+            : lastWeight + rule.incKg;
+        nextTargetReps = `${setCount} × ${rule.minRep}–${rule.minRep + 1}`;
+        recommendationReason =
+          trackingType === "bodyweight_assisted"
+            ? `All ${latestWorkingSets.length} sets reached ${rule.maxRep}+ reps with -${lastWeight}kg assistance. Reduce assistance to -${nextTargetWeightKg}kg.`
+            : `All ${latestWorkingSets.length} working sets reached ${rule.maxRep}+ reps at ${lastWeight}kg. Increase load by +${rule.incKg}kg to ${nextTargetWeightKg}kg and build from ${rule.minRep} reps.`;
+      } else if (status === "plateaued") {
+        nextTargetWeightKg = lastWeight;
+        const targetRep = Math.min(
+          rule.maxRep,
+          (latestWorkingSets[0]?.reps || rule.minRep) + 1
+        );
+        nextTargetReps = `${setCount} × ${targetRep}`;
+        recommendationReason = `Performance held steady around ${lastWeight}kg for the last 3 exposures. Keep ${lastWeight}kg and aim for +1 rep on your first two sets.`;
+      } else if (status === "regressing") {
+        nextTargetWeightKg = lastWeight;
+        nextTargetReps = `${setCount} × ${rule.minRep}–${rule.maxRep}`;
+        recommendationReason = `Recent e1RM dipped (${e1rmChangePct}%). Consolidate technique at ${lastWeight}kg stopping at RPE ${rule.targetRpe}.`;
+      } else {
+        nextTargetWeightKg = lastWeight;
+        const nextRep = Math.min(
+          rule.maxRep,
+          (latestWorkingSets[0]?.reps || rule.minRep) + 1
+        );
+        nextTargetReps = `${setCount} × ${nextRep}`;
+        recommendationReason = `Last session top set: ${
+          latest?.topSetSummary || "N/A"
+        }. Stay at ${lastWeight}kg and aim for ${nextRep} reps across ${setCount} working sets.`;
+      }
     }
 
     exerciseReports.push({
       exerciseTemplateId: templateId,
       title: exTitle,
       primaryMuscleGroup,
+      trackingType,
       movementPattern,
       status,
       sessionsCount: history.length,
@@ -481,10 +628,14 @@ export async function buildDashboardAnalytics(): Promise<DashboardAnalyticsPaylo
       previousE1rmKg,
       e1rmChangePct,
       currentMaxWeightKg: latest?.maxWeightKg || 0,
+      currentBestReps,
+      currentBestDurationSeconds,
       latestSession: latest,
       history: recentHistory,
       nextTargetWeightKg,
+      nextTargetDurationSeconds,
       nextTargetReps,
+      progressMetricLabel,
       recommendationReason,
     });
   }
@@ -521,6 +672,7 @@ export async function buildDashboardAnalytics(): Promise<DashboardAnalyticsPaylo
           index: exIdx,
           title: ex.title,
           primary_muscle_group: ex.primary_muscle_group,
+          trackingType: ex.trackingType,
           movementPattern: ex.movementPattern,
           rest_seconds: 120,
           notes: null,
@@ -533,6 +685,7 @@ export async function buildDashboardAnalytics(): Promise<DashboardAnalyticsPaylo
             type: s.type,
             weight_kg: s.weight_kg,
             reps: s.reps,
+            duration_seconds: s.duration_seconds ?? null,
           })),
         })),
       };

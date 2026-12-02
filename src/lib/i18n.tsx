@@ -87,6 +87,7 @@ export const EQUIPMENT_LABELS: Record<Locale, Record<string, string>> = {
     Cable: "Cable",
     Machine: "Machine",
     "Bar grip": "Bar grip",
+    Bodyweight: "Bodyweight",
   },
   uk: {
     Barbell: "Штанга",
@@ -94,6 +95,7 @@ export const EQUIPMENT_LABELS: Record<Locale, Record<string, string>> = {
     Cable: "Блок",
     Machine: "Тренажер",
     "Bar grip": "Гриф",
+    Bodyweight: "Власна вага",
   },
 };
 
@@ -108,6 +110,8 @@ export function translateTargetBadge(label: string, locale: Locale): string {
   if (label === "Catch-up") return "Добрати";
   if (label === "+1 rep") return "+1 повт.";
   if (label === "+2.5 kg") return "+2.5 кг";
+  if (label === "+5s") return "+5 с";
+  if (label === "+10s") return "+10 с";
   return label;
 }
 
@@ -199,6 +203,19 @@ export const translations = {
     kg: "kg",
     t: "t",
     min: "min",
+    sec: "s",
+    secCol: "Sec",
+    repsShort: "reps",
+    bwShort: "BW",
+    timedLabel: "Timed",
+    bestHold: "Best hold",
+    bestSet: "Best set",
+    totalLabel: "total",
+    weightRepsType: "Weight + Reps",
+    repsOnlyType: "Reps only",
+    timedType: "Time (sec)",
+    plusKgCol: "+kg",
+    minusKgCol: "-kg",
     sessions: "sessions",
     sets: "sets",
     // Header / Sync
@@ -308,6 +325,15 @@ export const translations = {
     generatePlanBtn: "Generate Plan",
     sentSuccess: (title: string, ex: number, sets: number) =>
       `Sent "${title}" (${ex} exercises · ${sets} sets) to Hevy!`,
+    updatedSuccess: (
+      title: string,
+      ex: number,
+      sets: number,
+      folder: string
+    ) =>
+      `Replaced "${title}" (${ex} exercises · ${sets} sets) in "${folder}"!`,
+    openRoutineInHevy: "Open routine in Hevy",
+    savedInFolder: (folder: string) => `Folder: ${folder}`,
     // Expanded Last Session
     noRecentSession: "No recent session available.",
     liftsGotStronger: (n: number) =>
@@ -324,6 +350,30 @@ export const translations = {
     volumeSuffix: "volume",
     e1rmFlat: "e1RM Flat",
     openInHevy: "Open in Hevy",
+    // Account & Webhook Settings
+    accountTitle: "Account & Hevy Sync",
+    hevyIntegration: "Hevy integration",
+    webhookStatus: "Webhook status",
+    webhookConnected: "Connected",
+    webhookNotConnected: "Not connected",
+    webhookUrlLabel: "Webhook endpoint URL",
+    webhookAuthLabel: "Authorization header (optional)",
+    webhookSecretActiveHint:
+      "HEVY_WEBHOOK_SECRET is configured on the server and will be sent automatically if left blank.",
+    webhookLocalhostWarning:
+      "Localhost URLs cannot receive webhooks from Hevy. Deploy on Vercel or use a public HTTPS URL.",
+    connectWebhook: "Connect webhook",
+    updateWebhook: "Update webhook",
+    disconnectWebhook: "Disconnect",
+    lastWebhookEvent: "Last webhook sync",
+    neverLabel: "Never",
+    fullSyncBtn: "Full re-sync from Hevy",
+    fullSyncing: "Re-syncing...",
+    copyUrl: "Copy",
+    copied: "Copied",
+    webhookDescription:
+      "Hevy notifies Spotter automatically whenever you finish or edit a workout so your stats and AI plan stay up to date.",
+    targetFolderLabel: "Export folder",
   },
   uk: {
     // Nav
@@ -335,6 +385,19 @@ export const translations = {
     kg: "кг",
     t: "т",
     min: "хв",
+    sec: "с",
+    secCol: "Сек",
+    repsShort: "повт.",
+    bwShort: "Власна",
+    timedLabel: "Час",
+    bestHold: "Кращий час",
+    bestSet: "Кращий підхід",
+    totalLabel: "всього",
+    weightRepsType: "Вага + повт.",
+    repsOnlyType: "Тільки повт.",
+    timedType: "Час (сек)",
+    plusKgCol: "+кг",
+    minusKgCol: "-кг",
     sessions: "тренувань",
     sets: "підх.",
     // Header / Sync
@@ -452,6 +515,15 @@ export const translations = {
     generatePlanBtn: "Згенерувати план",
     sentSuccess: (title: string, ex: number, sets: number) =>
       `Надіслано «${title}» (${ex} ${pluralizeUk(ex, "вправа", "вправи", "вправ")} · ${sets} ${pluralizeUk(sets, "підхід", "підходи", "підходів")}) у Hevy!`,
+    updatedSuccess: (
+      title: string,
+      ex: number,
+      sets: number,
+      folder: string
+    ) =>
+      `Оновлено «${title}» (${ex} ${pluralizeUk(ex, "вправа", "вправи", "вправ")} · ${sets} ${pluralizeUk(sets, "підхід", "підходи", "підходів")}) у папці «${folder}»!`,
+    openRoutineInHevy: "Відкрити програму в Hevy",
+    savedInFolder: (folder: string) => `Папка: ${folder}`,
     // Expanded Last Session
     noRecentSession: "Немає останнього тренування.",
     liftsGotStronger: (n: number) =>
@@ -469,6 +541,30 @@ export const translations = {
     volumeSuffix: "об'єму",
     e1rmFlat: "e1RM без змін",
     openInHevy: "Відкрити в Hevy",
+    // Account & Webhook Settings
+    accountTitle: "Акаунт та Hevy Sync",
+    hevyIntegration: "Інтеграція з Hevy",
+    webhookStatus: "Статус вебхука",
+    webhookConnected: "Підключено",
+    webhookNotConnected: "Не підключено",
+    webhookUrlLabel: "URL вебхука",
+    webhookAuthLabel: "Заголовок авторизації (необов'язково)",
+    webhookSecretActiveHint:
+      "HEVY_WEBHOOK_SECRET налаштовано на сервері й буде передано автоматично, якщо залишити поле порожнім.",
+    webhookLocalhostWarning:
+      "Localhost недоступний для вебхуків Hevy. Задеплойте на Vercel або використайте публічний HTTPS URL.",
+    connectWebhook: "Підключити вебхук",
+    updateWebhook: "Оновити вебхук",
+    disconnectWebhook: "Відключити",
+    lastWebhookEvent: "Остання синхр. вебхуком",
+    neverLabel: "Ніколи",
+    fullSyncBtn: "Повна ресинхронізація з Hevy",
+    fullSyncing: "Синхронізація...",
+    copyUrl: "Копіювати",
+    copied: "Скопійовано",
+    webhookDescription:
+      "Hevy автоматично сповіщає Spotter щойно ви завершите або оновите тренування, щоб аналітика й AI-план завжди були актуальними.",
+    targetFolderLabel: "Папка експорту",
   },
 };
 

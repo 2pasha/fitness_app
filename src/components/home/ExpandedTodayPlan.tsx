@@ -4,6 +4,8 @@ import React, { useState, useMemo } from "react";
 import {
   ChevronLeft,
   Ellipsis,
+  ExternalLink,
+  Folder,
   Sparkles,
   Pencil,
   ChevronUp,
@@ -16,6 +18,14 @@ import {
   X,
 } from "lucide-react";
 import { ProposedWorkoutRoutine, ProposedRoutineExercise } from "@/lib/ai/coach";
+import {
+  ExerciseTrackingType,
+  formatWeightPrefix,
+  hasWeightInput,
+  inferTrackingTypeFromTitle,
+  isOptionalWeightType,
+  resolveExerciseTrackingType,
+} from "@/lib/hevy/exercise-types";
 import {
   DashboardAnalyticsPayload,
   classifyMovementPattern,
@@ -38,7 +48,12 @@ export interface ExpandedTodayPlanProps {
   analytics: DashboardAnalyticsPayload | null;
   generatingPlan: boolean;
   sendingToHevy: boolean;
-  sendResult: { type: "success" | "error"; message: string } | null;
+  sendResult: {
+    type: "success" | "error";
+    message: string;
+    routineUrl?: string | null;
+    folderName?: string | null;
+  } | null;
   onUpdatePlan: (updated: ProposedWorkoutRoutine) => void;
   onSendToHevy: () => void;
   onRegenerate: () => void;
@@ -127,6 +142,9 @@ export function ExpandedTodayPlan({
   const [editingTitle, setEditingTitle] = useState(false);
   const [showAddPicker, setShowAddPicker] = useState(false);
   const [customExTitle, setCustomExTitle] = useState("");
+  const [customExType, setCustomExType] =
+    useState<ExerciseTrackingType>("weight_reps");
+  const [customTypeManual, setCustomTypeManual] = useState(false);
 
   const now = useMemo(() => new Date(), []);
   const formattedTodayShort = useMemo(
@@ -140,11 +158,11 @@ export function ExpandedTodayPlan({
   );
   const shortDate = useMemo(
     () =>
-      now.toLocaleDateString(dateLocale, {
+      now.toLocaleDateString("en-US", {
         month: "short",
         day: "numeric",
       }),
-    [now, dateLocale]
+    [now]
   );
 
   if (!plan) {
@@ -175,10 +193,7 @@ export function ExpandedTodayPlan({
   }
 
   const cleanedTitle = cleanRoutineTitle(plan.title);
-  const hevyRoutineDisplayName =
-    plan.title.includes("—") && !plan.title.startsWith("⚡")
-      ? plan.title
-      : `${cleanedTitle} — ${shortDate}`;
+  const hevyRoutineDisplayName = `${cleanedTitle} — ${shortDate}`;
 
   const totalSets = plan.exercises.reduce((acc, ex) => acc + ex.sets.length, 0);
   const estimatedVolumeKg = plan.exercises.reduce(
@@ -222,18 +237,39 @@ export function ExpandedTodayPlan({
     });
 
     if (plusOneEx || catchupEx) {
+      const plusOneType = plusOneEx
+        ? plusOneEx.exerciseType ||
+          resolveExerciseTrackingType({
+            title: plusOneEx.title,
+            sets: plusOneEx.sets,
+          })
+        : "weight_reps";
+      const plusOneWorking =
+        plusOneEx?.sets.find((s) => s.type !== "warmup") ?? plusOneEx?.sets[0];
+
       if (locale === "uk") {
         const parts: string[] = ["Складено на основі останніх 3 тренувань."];
         if (plusOneEx) {
           const name = cleanExerciseName(plusOneEx.title);
-          const w =
-            plusOneEx.sets.find((s) => s.type !== "warmup")?.weight_kg ??
-            plusOneEx.sets[0]?.weight_kg ??
-            40;
-          const maxReps = Math.max(...plusOneEx.sets.map((s) => s.reps ?? 12));
-          parts.push(
-            `${name} тримається на ${w} кг — ціль ${maxReps} повт.`
-          );
+          if (plusOneType === "duration") {
+            const maxSec = Math.max(
+              ...plusOneEx.sets.map((s) => s.duration_seconds ?? 45)
+            );
+            parts.push(`${name} — ціль ${maxSec} ${t.sec}.`);
+          } else if (plusOneType === "reps_only") {
+            const maxReps = Math.max(
+              ...plusOneEx.sets.map((s) => s.reps ?? 10)
+            );
+            parts.push(`${name} — ціль ${maxReps} повт.`);
+          } else {
+            const w = plusOneWorking?.weight_kg ?? 40;
+            const maxReps = Math.max(
+              ...plusOneEx.sets.map((s) => s.reps ?? 12)
+            );
+            parts.push(
+              `${name} тримається на ${w} кг — ціль ${maxReps} повт.`
+            );
+          }
         }
         if (catchupEx) {
           const muscle = translateMuscle(
@@ -251,14 +287,19 @@ export function ExpandedTodayPlan({
       const parts: string[] = ["Built from your last 3 sessions."];
       if (plusOneEx) {
         const name = cleanExerciseName(plusOneEx.title);
-        const w =
-          plusOneEx.sets.find((s) => s.type !== "warmup")?.weight_kg ??
-          plusOneEx.sets[0]?.weight_kg ??
-          40;
-        const maxReps = Math.max(...plusOneEx.sets.map((s) => s.reps ?? 12));
-        parts.push(
-          `${name} has held at ${w} kg, so chase ${maxReps} reps.`
-        );
+        if (plusOneType === "duration") {
+          const maxSec = Math.max(
+            ...plusOneEx.sets.map((s) => s.duration_seconds ?? 45)
+          );
+          parts.push(`${name} targets ${maxSec}s holds.`);
+        } else if (plusOneType === "reps_only") {
+          const maxReps = Math.max(...plusOneEx.sets.map((s) => s.reps ?? 10));
+          parts.push(`${name} targets ${maxReps} bodyweight reps.`);
+        } else {
+          const w = plusOneWorking?.weight_kg ?? 40;
+          const maxReps = Math.max(...plusOneEx.sets.map((s) => s.reps ?? 12));
+          parts.push(`${name} has held at ${w} kg, so chase ${maxReps} reps.`);
+        }
       }
       if (catchupEx) {
         const muscle = getMuscleLabel(catchupEx, analytics);
@@ -282,10 +323,24 @@ export function ExpandedTodayPlan({
   const handleSetChange = (
     exIdx: number,
     setIdx: number,
-    field: "weight_kg" | "reps",
-    rawVal: string
+    field: "weight_kg" | "reps" | "duration_seconds",
+    rawVal: string,
+    allowNull = false
   ) => {
-    const num = rawVal === "" ? 0 : Number(rawVal);
+    const trimmed = rawVal.trim();
+    if (trimmed === "" && allowNull) {
+      const nextExercises = plan.exercises.map((ex, i) => {
+        if (i !== exIdx) return ex;
+        const nextSets = ex.sets.map((s, si) =>
+          si === setIdx ? { ...s, [field]: null } : s
+        );
+        return { ...ex, sets: nextSets };
+      });
+      onUpdatePlan({ ...plan, exercises: nextExercises });
+      return;
+    }
+
+    const num = trimmed === "" ? 0 : Number(trimmed);
     if (Number.isNaN(num)) return;
     const nextExercises = plan.exercises.map((ex, i) => {
       if (i !== exIdx) return ex;
@@ -297,50 +352,102 @@ export function ExpandedTodayPlan({
     onUpdatePlan({ ...plan, exercises: nextExercises });
   };
 
-  const handleAddSet = (exIdx: number) => {
+  const handleAddSet = (exIdx: number, exType: ExerciseTrackingType) => {
     const nextExercises = plan.exercises.map((ex, i) => {
       if (i !== exIdx) return ex;
-      const lastSet = ex.sets[ex.sets.length - 1] || {
-        type: "normal" as const,
-        weight_kg: 40,
-        reps: 12,
-      };
+      const lastSet = ex.sets[ex.sets.length - 1];
+      const newSet =
+        exType === "duration"
+          ? {
+              type: "normal" as const,
+              weight_kg: null,
+              reps: null,
+              duration_seconds: lastSet?.duration_seconds ?? 45,
+            }
+          : exType === "reps_only"
+          ? {
+              type: "normal" as const,
+              weight_kg: null,
+              reps: lastSet?.reps ?? 10,
+              duration_seconds: null,
+            }
+          : {
+              type: "normal" as const,
+              weight_kg:
+                lastSet?.weight_kg !== undefined
+                  ? lastSet.weight_kg
+                  : exType === "weight_reps"
+                  ? 40
+                  : null,
+              reps: lastSet?.reps ?? 12,
+              duration_seconds: null,
+            };
+
       return {
         ...ex,
-        sets: [
-          ...ex.sets,
-          {
-            type: "normal" as const,
-            weight_kg: lastSet.weight_kg,
-            reps: lastSet.reps,
-          },
-        ],
+        sets: [...ex.sets, newSet],
       };
     });
     onUpdatePlan({ ...plan, exercises: nextExercises });
   };
 
-  const handleAddExerciseFromReport = (templateId: string, title: string, weightKg: number) => {
+  const handleAddExerciseFromReport = (
+    templateId: string,
+    title: string,
+    weightKg: number,
+    trackingType?: ExerciseTrackingType,
+    durationSeconds?: number | null
+  ) => {
+    const resolvedType =
+      trackingType ||
+      resolveExerciseTrackingType({ title });
+
+    const defaultSets =
+      resolvedType === "duration"
+        ? Array.from({ length: 3 }, () => ({
+            type: "normal" as const,
+            weight_kg: null,
+            reps: null,
+            duration_seconds: durationSeconds || 45,
+          }))
+        : resolvedType === "reps_only"
+        ? Array.from({ length: 3 }, () => ({
+            type: "normal" as const,
+            weight_kg: null,
+            reps: 10,
+            duration_seconds: null,
+          }))
+        : Array.from({ length: 3 }, () => ({
+            type: "normal" as const,
+            weight_kg:
+              weightKg > 0
+                ? weightKg
+                : resolvedType === "weight_reps"
+                ? 30
+                : null,
+            reps: 12,
+            duration_seconds: null,
+          }));
+
     const newEx: ProposedRoutineExercise = {
       exercise_template_id: templateId,
       title,
+      exerciseType: resolvedType,
       movementPattern: classifyMovementPattern(title, "other"),
       priorityBadge: "Catch-up",
       superset_id: null,
       rest_seconds: 120,
       notes: "Added manually",
       progression_rationale: "Added to round out today's session volume.",
-      sets: [
-        { type: "normal", weight_kg: weightKg, reps: 12 },
-        { type: "normal", weight_kg: weightKg, reps: 12 },
-        { type: "normal", weight_kg: weightKg, reps: 12 },
-      ],
+      sets: defaultSets,
     };
     const nextExercises = [...plan.exercises, newEx];
     onUpdatePlan({ ...plan, exercises: nextExercises });
     setExpandedIdx(nextExercises.length - 1);
     setShowAddPicker(false);
     setCustomExTitle("");
+    setCustomExType("weight_reps");
+    setCustomTypeManual(false);
   };
 
   const candidateExercises = (analytics?.exerciseReports || []).filter(
@@ -424,10 +531,16 @@ export function ExpandedTodayPlan({
             onClick={() => setEditingTitle(true)}
             className="flex cursor-pointer items-center justify-between gap-[12px] rounded-[18px] bg-white px-[16px] py-[12px]"
           >
-            <div className="flex min-w-0 flex-1 flex-col gap-[1px]">
-              <span className="text-[11px] font-normal text-[#5E6275]">
-                {t.routineNameInHevy}
-              </span>
+            <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
+              <div className="flex items-center gap-[6px]">
+                <span className="text-[11px] font-normal text-[#5E6275]">
+                  {t.routineNameInHevy}
+                </span>
+                <span className="inline-flex items-center gap-[3px] rounded-full bg-[#EEF0FF] px-[7px] py-[1px] text-[10px] font-semibold text-[#2E3BFF]">
+                  <Folder className="h-[10px] w-[10px]" />
+                  Spotter AI
+                </span>
+              </div>
               {editingTitle ? (
                 <input
                   type="text"
@@ -467,11 +580,37 @@ export function ExpandedTodayPlan({
             const report = analytics?.exerciseReports.find(
               (r) => r.exerciseTemplateId === ex.exercise_template_id
             );
+            const exType =
+              ex.exerciseType ||
+              report?.trackingType ||
+              resolveExerciseTrackingType({
+                title: ex.title,
+                sets: ex.sets,
+              });
             const muscleGroupLabel = getMuscleLabel(ex, analytics);
             const workingSets = ex.sets.filter((s) => s.type !== "warmup");
             const displaySets = workingSets.length > 0 ? workingSets : ex.sets;
-            const repCount = displaySets[0]?.reps ?? 12;
-            const weightKg = displaySets[0]?.weight_kg ?? 40;
+            const firstSet = displaySets[0];
+
+            const collapsedSummary = (() => {
+              const muscleText = translateMuscle(muscleGroupLabel, locale);
+              if (exType === "duration") {
+                const dur = firstSet?.duration_seconds ?? 45;
+                return `${muscleText} · ${displaySets.length} × ${dur}${t.sec}`;
+              }
+              const repCount = firstSet?.reps ?? 10;
+              if (exType === "reps_only") {
+                return `${muscleText} · ${displaySets.length} × ${repCount} ${t.repsShort}`;
+              }
+              const weightKg = firstSet?.weight_kg ?? 0;
+              if (isOptionalWeightType(exType)) {
+                if (weightKg > 0) {
+                  return `${muscleText} · ${displaySets.length} × ${repCount} · ${formatWeightPrefix(exType)}${weightKg} ${t.kg}`;
+                }
+                return `${muscleText} · ${displaySets.length} × ${repCount} · ${t.bwShort}`;
+              }
+              return `${muscleText} · ${displaySets.length} × ${repCount} · ${weightKg} ${t.kg}`;
+            })();
 
             const badge = getTargetBadgeForExercise(
               ex.title,
@@ -496,6 +635,14 @@ export function ExpandedTodayPlan({
               2,
               "0"
             );
+
+            const showWeightCol = hasWeightInput(exType);
+            const weightColLabel =
+              exType === "bodyweight_weighted"
+                ? t.plusKgCol
+                : exType === "bodyweight_assisted"
+                ? t.minusKgCol
+                : t.kg;
 
             return (
               <div
@@ -530,7 +677,7 @@ export function ExpandedTodayPlan({
                     <span className="truncate text-[12px] font-normal text-[#5E6275]">
                       {isExpanded
                         ? translateMuscle(muscleGroupLabel, locale)
-                        : `${translateMuscle(muscleGroupLabel, locale)} · ${displaySets.length} × ${repCount} · ${weightKg} ${t.kg}`}
+                        : collapsedSummary}
                     </span>
                   </div>
 
@@ -564,10 +711,20 @@ export function ExpandedTodayPlan({
                     <div className="flex flex-col gap-[6px]">
                       {/* Header Row */}
                       <div className="flex items-center gap-[8px] px-[4px] text-[11px] font-semibold text-[#5E6275]">
-                        <span className="w-[40px] shrink-0 whitespace-nowrap">{t.setCol}</span>
-                        <span className="min-w-0 flex-1 truncate">{t.previousCol}</span>
-                        <span className="w-[64px] shrink-0 text-center">{t.kg}</span>
-                        <span className="w-[64px] shrink-0 text-center">{t.repsCol}</span>
+                        <span className="w-[40px] shrink-0 whitespace-nowrap">
+                          {t.setCol}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate">
+                          {t.previousCol}
+                        </span>
+                        {showWeightCol && (
+                          <span className="w-[64px] shrink-0 text-center">
+                            {weightColLabel}
+                          </span>
+                        )}
+                        <span className="w-[64px] shrink-0 text-center">
+                          {exType === "duration" ? t.secCol : t.repsCol}
+                        </span>
                       </div>
 
                       {/* Set Rows */}
@@ -575,13 +732,34 @@ export function ExpandedTodayPlan({
                         const prevSet =
                           prevWorkingSets[sIdx] ||
                           prevWorkingSets[prevWorkingSets.length - 1];
-                        const prevWeight =
-                          prevSet?.weight_kg ?? s.weight_kg ?? 0;
-                        const prevReps = prevSet?.reps ?? s.reps ?? 10;
-
                         const isLastSet = sIdx === ex.sets.length - 1;
-                        const highlightReps =
-                          isLastSet && badge.label === "+1 rep";
+                        const highlightPrimary =
+                          isLastSet &&
+                          (badge.label === "+1 rep" ||
+                            badge.label === "+5s" ||
+                            badge.label === "+10s");
+
+                        const prevCellText = (() => {
+                          if (exType === "duration") {
+                            const prevDur =
+                              prevSet?.duration_seconds ??
+                              s.duration_seconds ??
+                              45;
+                            return `${prevDur}${t.sec}`;
+                          }
+                          const prevReps = prevSet?.reps ?? s.reps ?? 10;
+                          if (exType === "reps_only") {
+                            return `${prevReps} ${t.repsShort}`;
+                          }
+                          const prevWeight =
+                            prevSet?.weight_kg ?? s.weight_kg ?? 0;
+                          if (isOptionalWeightType(exType)) {
+                            return prevWeight > 0
+                              ? `${formatWeightPrefix(exType)}${prevWeight} × ${prevReps}`
+                              : `${t.bwShort} × ${prevReps}`;
+                          }
+                          return `${prevWeight} × ${prevReps}`;
+                        })();
 
                         return (
                           <div
@@ -592,45 +770,81 @@ export function ExpandedTodayPlan({
                               {sIdx + 1}
                             </span>
                             <span className="flex-1 text-[13px] font-normal text-[#5E6275]">
-                              {prevWeight} × {prevReps}
+                              {prevCellText}
                             </span>
-                            <div className="flex h-[36px] w-[64px] items-center justify-center rounded-[10px] bg-[#ECEEF3]">
-                              <input
-                                type="number"
-                                step="0.5"
-                                value={s.weight_kg ?? 0}
-                                onChange={(e) =>
-                                  handleSetChange(
-                                    idx,
-                                    sIdx,
-                                    "weight_kg",
-                                    e.target.value
-                                  )
-                                }
-                                className="w-full bg-transparent text-center text-[15px] font-bold text-[#0B0D17] focus:outline-none"
-                              />
-                            </div>
-                            <div
-                              className={`flex h-[36px] w-[64px] items-center justify-center rounded-[10px] ${
-                                highlightReps
-                                  ? "bg-[#B9F2D2] text-[#0E6A37]"
-                                  : "bg-[#ECEEF3] text-[#0B0D17]"
-                              }`}
-                            >
-                              <input
-                                type="number"
-                                value={s.reps ?? 0}
-                                onChange={(e) =>
-                                  handleSetChange(
-                                    idx,
-                                    sIdx,
-                                    "reps",
-                                    e.target.value
-                                  )
-                                }
-                                className="w-full bg-transparent text-center text-[15px] font-bold focus:outline-none"
-                              />
-                            </div>
+
+                            {showWeightCol && (
+                              <div className="flex h-[36px] w-[64px] items-center justify-center rounded-[10px] bg-[#ECEEF3]">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  placeholder={
+                                    isOptionalWeightType(exType) ? t.bwShort : "0"
+                                  }
+                                  value={
+                                    isOptionalWeightType(exType)
+                                      ? s.weight_kg ?? ""
+                                      : s.weight_kg ?? 0
+                                  }
+                                  onChange={(e) =>
+                                    handleSetChange(
+                                      idx,
+                                      sIdx,
+                                      "weight_kg",
+                                      e.target.value,
+                                      isOptionalWeightType(exType)
+                                    )
+                                  }
+                                  className="w-full bg-transparent text-center text-[15px] font-bold text-[#0B0D17] placeholder:text-[12px] placeholder:font-semibold placeholder:text-[#5E6275] focus:outline-none"
+                                />
+                              </div>
+                            )}
+
+                            {exType === "duration" ? (
+                              <div
+                                className={`flex h-[36px] w-[64px] items-center justify-center rounded-[10px] ${
+                                  highlightPrimary
+                                    ? "bg-[#B9F2D2] text-[#0E6A37]"
+                                    : "bg-[#ECEEF3] text-[#0B0D17]"
+                                }`}
+                              >
+                                <input
+                                  type="number"
+                                  value={s.duration_seconds ?? 45}
+                                  onChange={(e) =>
+                                    handleSetChange(
+                                      idx,
+                                      sIdx,
+                                      "duration_seconds",
+                                      e.target.value
+                                    )
+                                  }
+                                  className="w-full bg-transparent text-center text-[15px] font-bold focus:outline-none"
+                                />
+                              </div>
+                            ) : (
+                              <div
+                                className={`flex h-[36px] w-[64px] items-center justify-center rounded-[10px] ${
+                                  highlightPrimary
+                                    ? "bg-[#B9F2D2] text-[#0E6A37]"
+                                    : "bg-[#ECEEF3] text-[#0B0D17]"
+                                }`}
+                              >
+                                <input
+                                  type="number"
+                                  value={s.reps ?? 0}
+                                  onChange={(e) =>
+                                    handleSetChange(
+                                      idx,
+                                      sIdx,
+                                      "reps",
+                                      e.target.value
+                                    )
+                                  }
+                                  className="w-full bg-transparent text-center text-[15px] font-bold focus:outline-none"
+                                />
+                              </div>
+                            )}
                           </div>
                         );
                       })}
@@ -646,7 +860,7 @@ export function ExpandedTodayPlan({
                       </div>
                       <button
                         type="button"
-                        onClick={() => handleAddSet(idx)}
+                        onClick={() => handleAddSet(idx, exType)}
                         className="flex shrink-0 items-center gap-[4px] whitespace-nowrap text-[13px] font-semibold text-[#2E3BFF] transition hover:opacity-80"
                       >
                         <Plus className="h-[14px] w-[14px]" />
@@ -685,51 +899,103 @@ export function ExpandedTodayPlan({
               </div>
               {candidateExercises.length > 0 && (
                 <div className="flex max-h-40 flex-col gap-1.5 overflow-y-auto">
-                  {candidateExercises.slice(0, 6).map((rep) => (
-                    <button
-                      key={rep.exerciseTemplateId}
-                      type="button"
-                      onClick={() =>
-                        handleAddExerciseFromReport(
-                          rep.exerciseTemplateId,
-                          rep.title,
-                          rep.nextTargetWeightKg || rep.currentMaxWeightKg || 30
-                        )
+                  {candidateExercises.slice(0, 6).map((rep) => {
+                    const repType = rep.trackingType || "weight_reps";
+                    const targetLabel =
+                      repType === "duration"
+                        ? `${rep.nextTargetDurationSeconds || rep.currentBestDurationSeconds || 45}${t.sec}`
+                        : repType === "reps_only"
+                        ? `${rep.currentBestReps || 10} ${t.repsShort}`
+                        : `${rep.nextTargetWeightKg || rep.currentMaxWeightKg || 30} ${t.kg}`;
+                    return (
+                      <button
+                        key={rep.exerciseTemplateId}
+                        type="button"
+                        onClick={() =>
+                          handleAddExerciseFromReport(
+                            rep.exerciseTemplateId,
+                            rep.title,
+                            rep.nextTargetWeightKg ||
+                              rep.currentMaxWeightKg ||
+                              0,
+                            repType,
+                            rep.nextTargetDurationSeconds ||
+                              rep.currentBestDurationSeconds ||
+                              45
+                          )
+                        }
+                        className="flex items-center justify-between rounded-[12px] bg-[#ECEEF3]/70 px-3 py-2 text-left text-[13px] font-medium text-[#0B0D17] transition hover:bg-[#ECEEF3]"
+                      >
+                        <span className="truncate">
+                          {cleanExerciseName(rep.title)}
+                        </span>
+                        <span className="shrink-0 text-[11px] font-semibold text-[#2E3BFF]">
+                          + {t.addBtn} ({targetLabel})
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    placeholder={t.customExercisePlaceholder}
+                    value={customExTitle}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCustomExTitle(val);
+                      if (!customTypeManual) {
+                        setCustomExType(
+                          inferTrackingTypeFromTitle(val) || "weight_reps"
+                        );
                       }
-                      className="flex items-center justify-between rounded-[12px] bg-[#ECEEF3]/70 px-3 py-2 text-left text-[13px] font-medium text-[#0B0D17] transition hover:bg-[#ECEEF3]"
+                    }}
+                    className="h-9 flex-1 rounded-[10px] bg-[#ECEEF3] px-3 text-[13px] text-[#0B0D17] placeholder:text-[#5E6275] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={!customExTitle.trim()}
+                    onClick={() =>
+                      handleAddExerciseFromReport(
+                        `custom-${Date.now()}`,
+                        customExTitle.trim(),
+                        customExType === "weight_reps" ? 30 : 0,
+                        customExType,
+                        customExType === "duration" ? 45 : null
+                      )
+                    }
+                    className="h-9 rounded-[10px] bg-[#2E3BFF] px-3 text-[12px] font-semibold text-white disabled:opacity-40"
+                  >
+                    {t.addBtn}
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {(
+                    [
+                      { id: "weight_reps", label: t.weightRepsType },
+                      { id: "reps_only", label: t.repsOnlyType },
+                      { id: "duration", label: t.timedType },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setCustomTypeManual(true);
+                        setCustomExType(opt.id);
+                      }}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                        customExType === opt.id
+                          ? "bg-[#2E3BFF] text-white"
+                          : "bg-[#ECEEF3] text-[#5E6275] hover:text-[#0B0D17]"
+                      }`}
                     >
-                      <span className="truncate">
-                        {cleanExerciseName(rep.title)}
-                      </span>
-                      <span className="text-[11px] font-semibold text-[#2E3BFF]">
-                        + {t.addBtn} ({rep.nextTargetWeightKg || rep.currentMaxWeightKg || 30} {t.kg})
-                      </span>
+                      {opt.label}
                     </button>
                   ))}
                 </div>
-              )}
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  placeholder={t.customExercisePlaceholder}
-                  value={customExTitle}
-                  onChange={(e) => setCustomExTitle(e.target.value)}
-                  className="h-9 flex-1 rounded-[10px] bg-[#ECEEF3] px-3 text-[13px] text-[#0B0D17] placeholder:text-[#5E6275] focus:outline-none"
-                />
-                <button
-                  type="button"
-                  disabled={!customExTitle.trim()}
-                  onClick={() =>
-                    handleAddExerciseFromReport(
-                      `custom-${Date.now()}`,
-                      customExTitle.trim(),
-                      30
-                    )
-                  }
-                  className="h-9 rounded-[10px] bg-[#2E3BFF] px-3 text-[12px] font-semibold text-white disabled:opacity-40"
-                >
-                  {t.addBtn}
-                </button>
               </div>
             </div>
           )}
@@ -737,13 +1003,24 @@ export function ExpandedTodayPlan({
           {/* Status banner if sendResult is present */}
           {sendResult && (
             <div
-              className={`rounded-[16px] px-4 py-3 text-[13px] font-medium ${
+              className={`flex flex-col gap-2.5 rounded-[16px] px-4 py-3 text-[13px] font-medium ${
                 sendResult.type === "success"
                   ? "bg-[#B9F2D2] text-[#0E6A37]"
                   : "bg-[#FFE3D2] text-[#B2430A]"
               }`}
             >
-              {sendResult.message}
+              <span>{sendResult.message}</span>
+              {sendResult.type === "success" && sendResult.routineUrl && (
+                <a
+                  href={sendResult.routineUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex w-fit items-center gap-1.5 rounded-full bg-[#0E6A37] px-3.5 py-1.5 text-[12px] font-semibold text-white transition hover:opacity-90"
+                >
+                  <span>{t.openRoutineInHevy}</span>
+                  <ExternalLink className="h-[13px] w-[13px]" />
+                </a>
+              )}
             </div>
           )}
         </div>
