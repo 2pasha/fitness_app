@@ -9,6 +9,7 @@ import type {
 import type { ProposedRoutineExercise } from "@/lib/ai/coach";
 import type { ExerciseTrackingType } from "@/lib/hevy/exercise-types";
 import {
+  AppTab,
   cleanExerciseName,
   MobileBottomTabBar,
 } from "./shared";
@@ -35,6 +36,8 @@ export interface ExpandedMuscularLoadProps {
   planExercises: ProposedRoutineExercise[];
   onAddSuggestedExercise: (suggestion: SuggestedExercisePayload) => void;
   onBack: () => void;
+  activeTab?: AppTab;
+  onTabChange?: (tab: AppTab) => void;
 }
 
 type RangeTab = "last3" | "7d" | "30d";
@@ -228,6 +231,8 @@ export function ExpandedMuscularLoad({
   planExercises,
   onAddSuggestedExercise,
   onBack,
+  activeTab = "home",
+  onTabChange,
 }: ExpandedMuscularLoadProps) {
   const { locale, t } = useI18n();
   const [rangeTab, setRangeTab] = useState<RangeTab>("last3");
@@ -724,7 +729,11 @@ export function ExpandedMuscularLoad({
           </div>
         </div>
 
-        <MobileBottomTabBar onHomeClick={onBack} />
+        <MobileBottomTabBar
+          activeTab={activeTab}
+          onTabChange={onTabChange}
+          onHomeClick={onBack}
+        />
       </div>
     </div>
   );

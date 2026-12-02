@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { DetailedWorkoutView } from "@/app/api/hevy/workouts/route";
 import {
+  AppTab,
   cleanRoutineTitle,
   GoalProgressRing,
   MobileBottomTabBar,
@@ -27,6 +28,8 @@ export interface ExpandedWeeklyGoalProps {
   onBack: () => void;
   onOpenPlan: () => void;
   onSelectWorkout: (workoutId: string) => void;
+  activeTab?: AppTab;
+  onTabChange?: (tab: AppTab) => void;
 }
 
 const WEEKDAY_LABELS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"] as const;
@@ -78,6 +81,8 @@ export function ExpandedWeeklyGoal({
   onBack,
   onOpenPlan,
   onSelectWorkout,
+  activeTab = "home",
+  onTabChange,
 }: ExpandedWeeklyGoalProps) {
   const { locale, t } = useI18n();
   const goalSettingRef = useRef<HTMLDivElement | null>(null);
@@ -529,7 +534,11 @@ export function ExpandedWeeklyGoal({
           </div>
         </div>
 
-        <MobileBottomTabBar onHomeClick={onBack} />
+        <MobileBottomTabBar
+          activeTab={activeTab}
+          onTabChange={onTabChange}
+          onHomeClick={onBack}
+        />
       </div>
     </div>
   );

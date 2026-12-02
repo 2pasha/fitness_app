@@ -604,7 +604,8 @@ Your job is to:
 }
 
 export async function generateProgressAudit(
-  analytics: DashboardAnalyticsPayload
+  analytics: DashboardAnalyticsPayload,
+  locale: "en" | "uk" = "en"
 ): Promise<ProgressAuditReport> {
   const progressing = analytics.exerciseReports.filter(
     (r) => r.status === "progressing"
@@ -613,49 +614,94 @@ export async function generateProgressAudit(
     (r) => r.status === "plateaued" || r.status === "regressing"
   );
 
-  const deterministicReport: ProgressAuditReport = {
-    usedGemini: false,
-    overallVerdict:
-      progressing.length >= plateaued.length
-        ? "Full Body Progressive Overload On Track"
-        : "Mixed Full Body Progress — Address Stalled Patterns",
-    headline: `Across your Full Body A/B/C rotation (${analytics.summary.workoutsLast30Days} sessions in 30 days), ${progressing.length} primary lifts are gaining e1RM while ${plateaued.length} lift(s) have plateaued.`,
-    keyWins:
-      progressing.length > 0
-        ? progressing
-            .slice(0, 3)
-            .map(
+  const deterministicReport: ProgressAuditReport =
+    locale === "uk"
+      ? {
+          usedGemini: false,
+          overallVerdict:
+            progressing.length >= plateaued.length
+              ? "Прогресивне перевантаження в нормі"
+              : "Змішаний прогрес — є застійні рухи",
+          headline: `За останні 30 днів (${analytics.summary.workoutsLast30Days} тренувань) ${progressing.length} ключових вправ ростуть за e1RM, а ${plateaued.length} вправ вийшли на плато або просіли.`,
+          keyWins:
+            progressing.length > 0
+              ? progressing
+                  .slice(0, 3)
+                  .map(
+                    (r) =>
+                      `${r.title}: e1RM зріс на +${r.e1rmChangePct}% до ${r.currentBestE1rmKg} кг (ост.: ${r.latestSession?.topSetSummary || "N/A"}).`
+                  )
+              : ["Сформовано стабільну частоту Full Body тренувань для базової лінії."],
+          plateausAndRisks: [
+            ...plateaued.map(
               (r) =>
-                `${r.title} (${r.movementPattern}): e1RM climbed +${r.e1rmChangePct}% to ${r.currentBestE1rmKg} kg (latest: ${r.latestSession?.topSetSummary || "N/A"}).`
-            )
-        : ["Consistent Full Body frequency established — building multi-week baseline."],
-    plateausAndRisks: [
-      ...plateaued.map(
-        (r) =>
-          `${r.title}: Held flat at ${r.currentMaxWeightKg} kg (e1RM ${r.currentBestE1rmKg} kg) across last 3 exposures.`
-      ),
-      ...(analytics.lastThreeAnalysis.underworkedMuscles.length > 0
-        ? [
-            `Under-worked in last 3 Full Body sessions: ${analytics.lastThreeAnalysis.underworkedMuscles.join(
-              ", "
-            )}.`,
-          ]
-        : []),
-    ],
-    actionableAdjustments: [
-      ...(plateaued
-        .slice(0, 2)
-        .map((r) => `${r.title}: ${r.recommendationReason}`)),
-      ...(analytics.lastThreeAnalysis.underworkedPatterns.length > 0
-        ? [
-            `Prioritize ${analytics.lastThreeAnalysis.underworkedPatterns.join(
-              " & "
-            )} early in today's Full Body session to balance your 3-workout cycle.`,
-          ]
-        : []),
-      "Sync today's recommended Full Body variation to Hevy before starting your warmups.",
-    ].slice(0, 4),
-  };
+                `${r.title}: без змін на рівні ${r.currentMaxWeightKg} кг (e1RM ${r.currentBestE1rmKg} кг) за останні 3 підходи.`
+            ),
+            ...(analytics.lastThreeAnalysis.underworkedMuscles.length > 0
+              ? [
+                  `Недовантажені за останні 3 тренування: ${analytics.lastThreeAnalysis.underworkedMuscles.join(
+                    ", "
+                  )}.`,
+                ]
+              : []),
+          ],
+          actionableAdjustments: [
+            ...plateaued
+              .slice(0, 2)
+              .map((r) => `${r.title}: ${r.recommendationReason}`),
+            ...(analytics.lastThreeAnalysis.underworkedPatterns.length > 0
+              ? [
+                  `Додайте ${analytics.lastThreeAnalysis.underworkedPatterns.join(
+                    " і "
+                  )} на початку сьогоднішнього тренування для балансу циклу.`,
+                ]
+              : []),
+            "Надішліть оновлений Full Body план у Hevy перед початком розминки.",
+          ].slice(0, 4),
+        }
+      : {
+          usedGemini: false,
+          overallVerdict:
+            progressing.length >= plateaued.length
+              ? "Full Body Progressive Overload On Track"
+              : "Mixed Full Body Progress — Address Stalled Patterns",
+          headline: `Across your Full Body A/B/C rotation (${analytics.summary.workoutsLast30Days} sessions in 30 days), ${progressing.length} primary lifts are gaining e1RM while ${plateaued.length} lift(s) have plateaued.`,
+          keyWins:
+            progressing.length > 0
+              ? progressing
+                  .slice(0, 3)
+                  .map(
+                    (r) =>
+                      `${r.title} (${r.movementPattern}): e1RM climbed +${r.e1rmChangePct}% to ${r.currentBestE1rmKg} kg (latest: ${r.latestSession?.topSetSummary || "N/A"}).`
+                  )
+              : ["Consistent Full Body frequency established — building multi-week baseline."],
+          plateausAndRisks: [
+            ...plateaued.map(
+              (r) =>
+                `${r.title}: Held flat at ${r.currentMaxWeightKg} kg (e1RM ${r.currentBestE1rmKg} kg) across last 3 exposures.`
+            ),
+            ...(analytics.lastThreeAnalysis.underworkedMuscles.length > 0
+              ? [
+                  `Under-worked in last 3 Full Body sessions: ${analytics.lastThreeAnalysis.underworkedMuscles.join(
+                    ", "
+                  )}.`,
+                ]
+              : []),
+          ],
+          actionableAdjustments: [
+            ...(plateaued
+              .slice(0, 2)
+              .map((r) => `${r.title}: ${r.recommendationReason}`)),
+            ...(analytics.lastThreeAnalysis.underworkedPatterns.length > 0
+              ? [
+                  `Prioritize ${analytics.lastThreeAnalysis.underworkedPatterns.join(
+                    " & "
+                  )} early in today's Full Body session to balance your 3-workout cycle.`,
+                ]
+              : []),
+            "Sync today's recommended Full Body variation to Hevy before starting your warmups.",
+          ].slice(0, 4),
+        };
 
   const cfg = getRuntimeConfig();
   if (!cfg.geminiApiKey) {
@@ -664,8 +710,13 @@ export async function generateProgressAudit(
 
   try {
     const ai = new GoogleGenAI({ apiKey: cfg.geminiApiKey });
+    const localeInstruction =
+      locale === "uk"
+        ? "IMPORTANT: Write ALL strings (overallVerdict, headline, keyWins, plateausAndRisks, actionableAdjustments) naturally in Ukrainian (uk-UA), using 'кг' and 'повт.'."
+        : "Write all strings in concise, natural English.";
     const prompt = `You are a sports scientist auditing a lifter's Full Body A/B/C training data from Hevy.
 Analyze their exercise progression, last 3 Full Body workouts pattern coverage, and under-worked muscles.
+${localeInstruction}
 Return strictly valid JSON with keys:
 - "overallVerdict": Short 3-6 word verdict badge
 - "headline": 2-sentence executive summary of their Full Body progress

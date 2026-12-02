@@ -83,7 +83,7 @@ export async function GET(req: NextRequest) {
         .from("workouts")
         .select("*, workout_exercises(*, workout_sets(*))")
         .order("start_time", { ascending: false })
-        .limit(40),
+        .limit(100),
       supabase.from("exercise_templates").select("id, type"),
       supabase.from("workouts").select("id", { count: "exact", head: true }),
       supabase

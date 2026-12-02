@@ -13,7 +13,11 @@ import {
   X,
 } from "lucide-react";
 import type { DetailedWorkoutView } from "@/app/api/hevy/workouts/route";
-import type { CoachResponse, ProposedWorkoutRoutine } from "@/lib/ai/coach";
+import type {
+  CoachResponse,
+  ProgressAuditReport,
+  ProposedWorkoutRoutine,
+} from "@/lib/ai/coach";
 import type { DashboardAnalyticsPayload } from "@/lib/analytics/demo-data";
 import {
   ExerciseTrackingType,
@@ -22,6 +26,7 @@ import {
   resolveExerciseTrackingType,
 } from "@/lib/hevy/exercise-types";
 import {
+  AppTab,
   cleanExerciseName,
   cleanRoutineTitle,
   CompactNavPill,
@@ -45,7 +50,11 @@ import { ExpandedMuscularLoad } from "@/components/home/ExpandedMuscularLoad";
 import { ExpandedTodayPlan } from "@/components/home/ExpandedTodayPlan";
 import { ExpandedLastSession } from "@/components/home/ExpandedLastSession";
 import { ExpandedAccountSettings } from "@/components/home/ExpandedAccountSettings";
+import { ExpandedExerciseProgress } from "@/components/home/ExpandedExerciseProgress";
 import { MuscularLoadBodyMap } from "@/components/home/MuscularLoadBodyMap";
+import { WorkoutsTab } from "@/components/tabs/WorkoutsTab";
+import { ProgressTab } from "@/components/tabs/ProgressTab";
+import { CoachTab } from "@/components/tabs/CoachTab";
 
 const CORE_MUSCLES_MOBILE = [
   "Quads",
@@ -147,9 +156,17 @@ function formatTimeAgo(iso: string | null): string {
 export default function HevyAppPage() {
   const { locale, t } = useI18n();
   // Navigation & Expanded View state
+  const [activeTab, setActiveTab] = useState<AppTab>("home");
   const [expandedView, setExpandedView] = useState<ExpandedViewType>(null);
+  const [selectedExerciseId, setSelectedExerciseId] = useState<string>("");
   const desktopModalScrollRef = useRef<HTMLDivElement | null>(null);
   const prevLocaleRef = useRef<string>(locale);
+
+  const handleTabChange = useCallback((tab: AppTab) => {
+    setExpandedView(null);
+    setActiveTab(tab);
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  }, []);
 
   useEffect(() => {
     if (expandedView !== null) {
@@ -184,13 +201,23 @@ export default function HevyAppPage() {
     useState<DashboardAnalyticsPayload | null>(null);
   const [weeklyGoal, setWeeklyGoal] = useState<number>(3);
 
-  // Today's AI Plan state
+  // Today's AI Plan & Coach state
   const [generatingPlan, setGeneratingPlan] = useState<boolean>(false);
   const [coachResponse, setCoachResponse] = useState<CoachResponse | null>(
     null
   );
   const [editablePlan, setEditablePlan] =
     useState<ProposedWorkoutRoutine | null>(null);
+  const [coachPrompt, setCoachPrompt] = useState<string>("");
+  const [activeCoachChip, setActiveCoachChip] = useState<string | null>(null);
+
+  // Progress Audit state
+  const [progressAudit, setProgressAudit] =
+    useState<ProgressAuditReport | null>(null);
+  const [runningAudit, setRunningAudit] = useState<boolean>(false);
+  const [auditRanAt, setAuditRanAt] = useState<string | null>(null);
+  const [auditError, setAuditError] = useState<string | null>(null);
+
   const [sendingToHevy, setSendingToHevy] = useState<boolean>(false);
   const [sendResult, setSendResult] = useState<{
     type: "success" | "error";
@@ -286,6 +313,38 @@ export default function HevyAppPage() {
     },
     [locale]
   );
+
+  const handleCoachPromptSubmit = useCallback(
+    async (prompt: string, chipId?: string | null) => {
+      setActiveCoachChip(chipId ?? null);
+      await handleGeneratePlan(prompt);
+    },
+    [handleGeneratePlan]
+  );
+
+  const handleRunAudit = useCallback(async () => {
+    try {
+      setRunningAudit(true);
+      setAuditError(null);
+      const res = await fetch("/api/analytics/audit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ locale }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.audit) {
+        throw new Error(data.error || "Failed to generate progress audit");
+      }
+      setProgressAudit(data.audit);
+      setAuditRanAt(new Date().toISOString());
+    } catch (err: unknown) {
+      setAuditError(
+        err instanceof Error ? err.message : "Failed to generate progress audit"
+      );
+    } finally {
+      setRunningAudit(false);
+    }
+  }, [locale]);
 
   useEffect(() => {
     loadAllData(false);
@@ -611,6 +670,12 @@ export default function HevyAppPage() {
   const latestWorkout = workouts[0] || null;
   const activeSelectedWorkout =
     workouts.find((w) => w.id === selectedWorkoutId) || latestWorkout;
+  const activeSelectedExercise =
+    analytics?.exerciseReports.find(
+      (r) => r.exerciseTemplateId === selectedExerciseId
+    ) ||
+    analytics?.exerciseReports[0] ||
+    null;
 
   const formatLastSessionTitle = (w: DetailedWorkoutView) => {
     try {
@@ -641,6 +706,8 @@ export default function HevyAppPage() {
             setSelectedWorkoutId(wId);
             setExpandedView("last_session");
           }}
+          activeTab={activeTab}
+          onTabChange={handleTabChange}
         />
       );
     }
@@ -651,6 +718,8 @@ export default function HevyAppPage() {
           planExercises={editablePlan?.exercises || []}
           onAddSuggestedExercise={handleAddSuggestedExercise}
           onBack={() => setExpandedView(null)}
+          activeTab={activeTab}
+          onTabChange={handleTabChange}
         />
       );
     }
@@ -679,6 +748,16 @@ export default function HevyAppPage() {
         />
       );
     }
+    if (expandedView === "exercise_progress") {
+      return (
+        <ExpandedExerciseProgress
+          report={activeSelectedExercise}
+          onBack={() => setExpandedView(null)}
+          activeTab={activeTab}
+          onTabChange={handleTabChange}
+        />
+      );
+    }
     if (expandedView === "account") {
       return (
         <ExpandedAccountSettings
@@ -701,7 +780,11 @@ export default function HevyAppPage() {
             {renderExpandedViewContent()}
           </div>
           {expandedView === "last_session" && (
-            <MobileBottomTabBar onHomeClick={() => setExpandedView(null)} />
+            <MobileBottomTabBar
+              activeTab={activeTab}
+              onTabChange={handleTabChange}
+              onHomeClick={() => setExpandedView(null)}
+            />
           )}
         </div>
       )}
@@ -733,7 +816,7 @@ export default function HevyAppPage() {
       )}
 
       {/* =====================================================================
-          MAIN MOBILE HOME VIEW — Node ID: eUTLi
+          MAIN MOBILE VIEW (HOME / WORKOUTS / PROGRESS / COACH)
          ===================================================================== */}
       <div
         className={`mx-auto max-w-[430px] pb-24 lg:hidden ${
@@ -749,10 +832,22 @@ export default function HevyAppPage() {
                   locale === "uk" ? "text-[26px]" : "text-[34px]"
                 }`}
               >
-                {weekdayTitle}
+                {activeTab === "home"
+                  ? weekdayTitle
+                  : activeTab === "workouts"
+                  ? t.workoutsTitle
+                  : activeTab === "progress"
+                  ? t.progressTitle
+                  : t.coachTitle}
               </h1>
               <p className="truncate text-[13px] font-normal text-[#5E6275] sm:text-[14px]">
-                {monthDayStr} · {t.weekPrefix} {weekNum}
+                {activeTab === "home"
+                  ? `${monthDayStr} · ${t.weekPrefix} ${weekNum}`
+                  : activeTab === "workouts"
+                  ? t.syncedFromHevy(dbStats.workoutsInDb || workouts.length)
+                  : activeTab === "progress"
+                  ? t.trackedLiftsSub(analytics?.exerciseReports.length ?? 0)
+                  : t.coachSubtitle}
               </p>
             </div>
 
@@ -782,292 +877,340 @@ export default function HevyAppPage() {
             </div>
           </div>
 
-          {/* Week Calendar */}
-          <div className="grid grid-cols-7 pt-[2px] pb-[6px]">
-            {weekDays.map((d) => {
-              const hasWorkout = Boolean(d.workout);
-              return (
-                <button
-                  key={d.dateIso}
-                  type="button"
-                  onClick={() => {
-                    if (d.workout) {
-                      setSelectedWorkoutId(d.workout.id);
-                      setExpandedView("last_session");
-                    } else {
-                      setExpandedView("weekly_goal");
-                    }
-                  }}
-                  className="flex flex-col items-center gap-[6px]"
-                >
-                  <span className="text-[12px] font-medium text-[#8E8E93]">
-                    {d.weekdayLetter}
-                  </span>
-                  <div
-                    className={`flex h-[38px] w-[38px] items-center justify-center rounded-full text-[14px] font-semibold transition ${
-                      d.isToday
-                        ? "border border-[#D1D1D6] bg-[#1C1C1E] text-white"
-                        : hasWorkout
-                        ? "border-2 border-[#30C15A] text-[#1C1C1E]"
-                        : "border border-[#D1D1D6] text-[#1C1C1E]"
-                    }`}
-                  >
-                    {d.dayNumber}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Weekly Goal Card */}
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => setExpandedView("weekly_goal")}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ")
-                setExpandedView("weekly_goal");
-            }}
-            className="flex w-full cursor-pointer items-center justify-between gap-[20px] rounded-[24px] bg-[#0B0D17] py-[18px] pr-[22px] pl-[18px] text-left transition active:scale-[0.99]"
-          >
-            <GoalProgressRing
-              completed={completedSessionsThisWeek}
-              goal={weeklyGoal}
-              size={118}
-              innerRadiusRatio={0.8}
+          {activeTab === "workouts" ? (
+            <WorkoutsTab
+              workouts={workouts}
+              totalWorkoutsInDb={dbStats.workoutsInDb || workouts.length}
+              loading={loading}
+              onSelectWorkout={(wId) => {
+                setSelectedWorkoutId(wId);
+                setExpandedView("last_session");
+              }}
             />
-            <div className="flex flex-1 flex-col gap-[6px]">
-              <span className="text-[13px] font-normal text-[#A9ADC2]">
-                {t.weeklyGoal}
-              </span>
-              <p className="text-[22px] font-bold leading-tight tracking-[-0.5px] text-white">
-                {sessionsRemaining === 0
-                  ? t.goalComplete
-                  : t.sessionsToGo(sessionsRemaining)}
-              </p>
-              <p className="text-[13px] font-normal leading-snug text-[#A9ADC2]">
-                {sessionsRemaining <= 1
-                  ? t.todayClosesWeek(plannedTitleClean)
-                  : t.todayKeepsPace(plannedTitleClean)}
-              </p>
-            </div>
-          </div>
-
-          {/* Muscular Load Card — Node ID: gXu83 */}
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => setExpandedView("muscular_load")}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ")
-                setExpandedView("muscular_load");
-            }}
-            className="flex w-full cursor-pointer flex-col gap-[14px] rounded-[24px] bg-white p-[18px] transition active:scale-[0.99]"
-          >
-            <div className="flex items-center justify-between gap-2 pb-[6px]">
-              <span className="min-w-0 truncate text-[17px] font-semibold text-[#0B0D17]">
-                {t.muscularLoad}
-              </span>
-              <span className="shrink-0 whitespace-nowrap text-[12px] font-normal text-[#5E6275]">
-                {t.setsLast3}
-              </span>
-            </div>
-
-            {loading && !analytics ? (
-              <div className="flex h-[280px] w-full animate-pulse items-center justify-center rounded-2xl bg-[#ECEEF3]" />
-            ) : (
-              <MuscularLoadBodyMap
-                muscles={desktopMuscleRows.map((r) => ({
-                  name: r.name,
-                  sets: r.sets,
-                }))}
-              />
-            )}
-          </div>
-
-          {/* Today's AI Plan Card */}
-          <div
-            onClick={() => setExpandedView("today_plan")}
-            className="flex w-full cursor-pointer flex-col gap-[16px] rounded-[24px] bg-[#2E3BFF] p-[20px] text-white transition active:scale-[0.99]"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex min-w-0 flex-1 flex-col gap-[4px]">
-                <span className="text-[13px] font-normal text-[#C9CCFF]">
-                  {t.todaysAiPlan}
-                </span>
-                <h2 className="truncate text-[28px] font-bold leading-none tracking-[-0.5px] text-white">
-                  {plannedTitleClean}
-                </h2>
-              </div>
-              <div className="shrink-0 whitespace-nowrap rounded-full bg-white/15 px-[10px] py-[6px]">
-                <span className="text-[12px] font-semibold text-white">
-                  ~{plannedDurationMin} {t.min}
-                </span>
-              </div>
-            </div>
-
-            {generatingPlan && !editablePlan ? (
-              <div className="space-y-2.5 py-1">
-                {Array.from({ length: 4 }).map((_, i) => (
-                  <div
-                    key={i}
-                    className="h-5 w-full animate-pulse rounded-lg bg-white/15"
-                  />
-                ))}
-              </div>
-            ) : editablePlan ? (
-              <div className="flex flex-col gap-[8px]">
-                {editablePlan.exercises.slice(0, 4).map((ex, i) => {
-                  const workingSets = ex.sets.filter(
-                    (s) => s.type !== "warmup"
-                  );
-                  const setsToUse =
-                    workingSets.length > 0 ? workingSets : ex.sets;
-                  const count = setsToUse.length;
-                  const firstSet = setsToUse[0];
-                  const exType =
-                    ex.exerciseType ||
-                    resolveExerciseTrackingType({
-                      title: ex.title,
-                      sets: ex.sets,
-                    });
-
-                  let rightSummary = "";
-                  if (exType === "duration") {
-                    rightSummary = `${count}×${firstSet?.duration_seconds ?? 45}${t.sec}`;
-                  } else if (exType === "reps_only") {
-                    rightSummary = `${count}×${firstSet?.reps ?? 10} ${t.repsShort}`;
-                  } else if (isOptionalWeightType(exType)) {
-                    const w = firstSet?.weight_kg ?? 0;
-                    rightSummary =
-                      w > 0
-                        ? `${count}×${firstSet?.reps ?? 10} · ${formatWeightPrefix(exType)}${w} ${t.kg}`
-                        : `${count}×${firstSet?.reps ?? 10} · ${t.bwShort}`;
-                  } else {
-                    rightSummary = `${count}×${firstSet?.reps ?? 10} · ${firstSet?.weight_kg ?? 0} ${t.kg}`;
-                  }
-
+          ) : activeTab === "progress" ? (
+            <ProgressTab
+              analytics={analytics}
+              loading={loading}
+              audit={progressAudit}
+              runningAudit={runningAudit}
+              auditRanAt={auditRanAt}
+              auditError={auditError}
+              onRunAudit={handleRunAudit}
+              onSelectExercise={(templateId) => {
+                setSelectedExerciseId(templateId);
+                setExpandedView("exercise_progress");
+              }}
+            />
+          ) : activeTab === "coach" ? (
+            <CoachTab
+              plan={editablePlan}
+              coachReply={coachResponse?.coachingReply || null}
+              usedGemini={Boolean(coachResponse?.usedGemini)}
+              analytics={analytics}
+              generatingPlan={generatingPlan}
+              sendingToHevy={sendingToHevy}
+              sendResult={sendResult}
+              promptText={coachPrompt}
+              activeChipId={activeCoachChip}
+              onPromptTextChange={setCoachPrompt}
+              onSubmitPrompt={handleCoachPromptSubmit}
+              onSendToHevy={handleSendToHevy}
+              onOpenEditPlan={() => setExpandedView("today_plan")}
+            />
+          ) : (
+            <>
+              {/* Week Calendar */}
+              <div className="grid grid-cols-7 pt-[2px] pb-[6px]">
+                {weekDays.map((d) => {
+                  const hasWorkout = Boolean(d.workout);
                   return (
-                    <div
-                      key={`${ex.exercise_template_id}-${i}`}
-                      className="flex items-center justify-between gap-3"
+                    <button
+                      key={d.dateIso}
+                      type="button"
+                      onClick={() => {
+                        if (d.workout) {
+                          setSelectedWorkoutId(d.workout.id);
+                          setExpandedView("last_session");
+                        } else {
+                          setExpandedView("weekly_goal");
+                        }
+                      }}
+                      className="flex flex-col items-center gap-[6px]"
                     >
-                      <span className="min-w-0 flex-1 truncate text-[15px] font-medium text-white">
-                        {cleanExerciseName(ex.title)}
+                      <span className="text-[12px] font-medium text-[#8E8E93]">
+                        {d.weekdayLetter}
                       </span>
-                      <span className="shrink-0 whitespace-nowrap text-[14px] font-normal text-[#C9CCFF]">
-                        {rightSummary}
-                      </span>
-                    </div>
+                      <div
+                        className={`flex h-[38px] w-[38px] items-center justify-center rounded-full text-[14px] font-semibold transition ${
+                          d.isToday
+                            ? "border border-[#D1D1D6] bg-[#1C1C1E] text-white"
+                            : hasWorkout
+                            ? "border-2 border-[#30C15A] text-[#1C1C1E]"
+                            : "border border-[#D1D1D6] text-[#1C1C1E]"
+                        }`}
+                      >
+                        {d.dayNumber}
+                      </div>
+                    </button>
                   );
                 })}
-                {editablePlan.exercises.length > 4 && (
-                  <span className="text-[13px] font-normal text-[#C9CCFF]">
-                    {t.moreLifts(editablePlan.exercises.length - 4)}
-                  </span>
-                )}
               </div>
-            ) : null}
 
-            {sendResult && (
+              {/* Weekly Goal Card */}
               <div
-                className={`flex flex-col gap-2 rounded-xl px-3 py-2 text-xs font-medium ${
-                  sendResult.type === "success"
-                    ? "bg-[#B9F2D2] text-[#0E6A37]"
-                    : "bg-[#FFE3D2] text-[#B2430A]"
-                }`}
-                onClick={(e) => e.stopPropagation()}
+                role="button"
+                tabIndex={0}
+                onClick={() => setExpandedView("weekly_goal")}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ")
+                    setExpandedView("weekly_goal");
+                }}
+                className="flex w-full cursor-pointer items-center justify-between gap-[20px] rounded-[24px] bg-[#0B0D17] py-[18px] pr-[22px] pl-[18px] text-left transition active:scale-[0.99]"
               >
-                <span>{sendResult.message}</span>
-                {sendResult.type === "success" && sendResult.routineUrl && (
-                  <a
-                    href={sendResult.routineUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex w-fit items-center gap-1 rounded-full bg-[#0E6A37] px-3 py-1 text-[11px] font-semibold text-white transition hover:opacity-90"
+                <GoalProgressRing
+                  completed={completedSessionsThisWeek}
+                  goal={weeklyGoal}
+                  size={118}
+                  innerRadiusRatio={0.8}
+                />
+                <div className="flex flex-1 flex-col gap-[6px]">
+                  <span className="text-[13px] font-normal text-[#A9ADC2]">
+                    {t.weeklyGoal}
+                  </span>
+                  <p className="text-[22px] font-bold leading-tight tracking-[-0.5px] text-white">
+                    {sessionsRemaining === 0
+                      ? t.goalComplete
+                      : t.sessionsToGo(sessionsRemaining)}
+                  </p>
+                  <p className="text-[13px] font-normal leading-snug text-[#A9ADC2]">
+                    {sessionsRemaining <= 1
+                      ? t.todayClosesWeek(plannedTitleClean)
+                      : t.todayKeepsPace(plannedTitleClean)}
+                  </p>
+                </div>
+              </div>
+
+              {/* Today's AI Plan Card (Above Muscular Load on Mobile) */}
+              <div
+                onClick={() => setExpandedView("today_plan")}
+                className="flex w-full cursor-pointer flex-col gap-[16px] rounded-[24px] bg-[#2E3BFF] p-[20px] text-white transition active:scale-[0.99]"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 flex-1 flex-col gap-[4px]">
+                    <span className="text-[13px] font-normal text-[#C9CCFF]">
+                      {t.todaysAiPlan}
+                    </span>
+                    <h2 className="truncate text-[28px] font-bold leading-none tracking-[-0.5px] text-white">
+                      {plannedTitleClean}
+                    </h2>
+                  </div>
+                  <div className="shrink-0 whitespace-nowrap rounded-full bg-white/15 px-[10px] py-[6px]">
+                    <span className="text-[12px] font-semibold text-white">
+                      ~{plannedDurationMin} {t.min}
+                    </span>
+                  </div>
+                </div>
+
+                {generatingPlan && !editablePlan ? (
+                  <div className="space-y-2.5 py-1">
+                    {Array.from({ length: 4 }).map((_, i) => (
+                      <div
+                        key={i}
+                        className="h-5 w-full animate-pulse rounded-lg bg-white/15"
+                      />
+                    ))}
+                  </div>
+                ) : editablePlan ? (
+                  <div className="flex flex-col gap-[8px]">
+                    {editablePlan.exercises.slice(0, 4).map((ex, i) => {
+                      const workingSets = ex.sets.filter(
+                        (s) => s.type !== "warmup"
+                      );
+                      const setsToUse =
+                        workingSets.length > 0 ? workingSets : ex.sets;
+                      const count = setsToUse.length;
+                      const firstSet = setsToUse[0];
+                      const exType =
+                        ex.exerciseType ||
+                        resolveExerciseTrackingType({
+                          title: ex.title,
+                          sets: ex.sets,
+                        });
+
+                      let rightSummary = "";
+                      if (exType === "duration") {
+                        rightSummary = `${count}×${firstSet?.duration_seconds ?? 45}${t.sec}`;
+                      } else if (exType === "reps_only") {
+                        rightSummary = `${count}×${firstSet?.reps ?? 10} ${t.repsShort}`;
+                      } else if (isOptionalWeightType(exType)) {
+                        const w = firstSet?.weight_kg ?? 0;
+                        rightSummary =
+                          w > 0
+                            ? `${count}×${firstSet?.reps ?? 10} · ${formatWeightPrefix(exType)}${w} ${t.kg}`
+                            : `${count}×${firstSet?.reps ?? 10} · ${t.bwShort}`;
+                      } else {
+                        rightSummary = `${count}×${firstSet?.reps ?? 10} · ${firstSet?.weight_kg ?? 0} ${t.kg}`;
+                      }
+
+                      return (
+                        <div
+                          key={`${ex.exercise_template_id}-${i}`}
+                          className="flex items-center justify-between gap-3"
+                        >
+                          <span className="min-w-0 flex-1 truncate text-[15px] font-medium text-white">
+                            {cleanExerciseName(ex.title)}
+                          </span>
+                          <span className="shrink-0 whitespace-nowrap text-[14px] font-normal text-[#C9CCFF]">
+                            {rightSummary}
+                          </span>
+                        </div>
+                      );
+                    })}
+                    {editablePlan.exercises.length > 4 && (
+                      <span className="text-[13px] font-normal text-[#C9CCFF]">
+                        {t.moreLifts(editablePlan.exercises.length - 4)}
+                      </span>
+                    )}
+                  </div>
+                ) : null}
+
+                {sendResult && (
+                  <div
+                    className={`flex flex-col gap-2 rounded-xl px-3 py-2 text-xs font-medium ${
+                      sendResult.type === "success"
+                        ? "bg-[#B9F2D2] text-[#0E6A37]"
+                        : "bg-[#FFE3D2] text-[#B2430A]"
+                    }`}
+                    onClick={(e) => e.stopPropagation()}
                   >
-                    <span>{t.openRoutineInHevy}</span>
-                    <ExternalLink className="h-[11px] w-[11px]" />
-                  </a>
+                    <span>{sendResult.message}</span>
+                    {sendResult.type === "success" && sendResult.routineUrl && (
+                      <a
+                        href={sendResult.routineUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex w-fit items-center gap-1 rounded-full bg-[#0E6A37] px-3 py-1 text-[11px] font-semibold text-white transition hover:opacity-90"
+                      >
+                        <span>{t.openRoutineInHevy}</span>
+                        <ExternalLink className="h-[11px] w-[11px]" />
+                      </a>
+                    )}
+                  </div>
+                )}
+
+                <div
+                  className="flex items-center gap-[8px]"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    onClick={handleSendToHevy}
+                    disabled={sendingToHevy || !editablePlan}
+                    className="flex h-[52px] flex-1 items-center justify-center gap-[8px] rounded-[26px] bg-white text-[16px] font-bold text-[#2E3BFF] transition hover:bg-white/95 active:scale-[0.99] disabled:opacity-60"
+                  >
+                    <span>{sendingToHevy ? t.sending : t.sendToHevy}</span>
+                    <Send className="h-[18px] w-[18px]" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExpandedView("today_plan")}
+                    aria-label={t.editPlan}
+                    className="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-[26px] border border-white/35 text-white transition hover:bg-white/10"
+                  >
+                    <SlidersHorizontal className="h-[18px] w-[18px]" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Muscular Load Card — Node ID: gXu83 */}
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => setExpandedView("muscular_load")}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ")
+                    setExpandedView("muscular_load");
+                }}
+                className="flex w-full cursor-pointer flex-col gap-[14px] rounded-[24px] bg-white p-[18px] transition active:scale-[0.99]"
+              >
+                <div className="flex items-center justify-between gap-2 pb-[6px]">
+                  <span className="min-w-0 truncate text-[17px] font-semibold text-[#0B0D17]">
+                    {t.muscularLoad}
+                  </span>
+                  <span className="shrink-0 whitespace-nowrap text-[12px] font-normal text-[#5E6275]">
+                    {t.setsLast3}
+                  </span>
+                </div>
+
+                {loading && !analytics ? (
+                  <div className="flex h-[280px] w-full animate-pulse items-center justify-center rounded-2xl bg-[#ECEEF3]" />
+                ) : (
+                  <MuscularLoadBodyMap
+                    muscles={desktopMuscleRows.map((r) => ({
+                      name: r.name,
+                      sets: r.sets,
+                    }))}
+                  />
                 )}
               </div>
-            )}
 
-            <div
-              className="flex items-center gap-[8px]"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                onClick={handleSendToHevy}
-                disabled={sendingToHevy || !editablePlan}
-                className="flex h-[52px] flex-1 items-center justify-center gap-[8px] rounded-[26px] bg-white text-[16px] font-bold text-[#2E3BFF] transition hover:bg-white/95 active:scale-[0.99] disabled:opacity-60"
+              {/* Last Session Card */}
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => {
+                  if (latestWorkout) {
+                    setSelectedWorkoutId(latestWorkout.id);
+                  }
+                  setExpandedView("last_session");
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ")
+                    setExpandedView("last_session");
+                }}
+                className="flex w-full cursor-pointer items-center gap-[14px] rounded-[24px] bg-white py-[14px] px-[16px] transition active:scale-[0.99]"
               >
-                <span>{sendingToHevy ? t.sending : t.sendToHevy}</span>
-                <Send className="h-[18px] w-[18px]" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setExpandedView("today_plan")}
-                aria-label={t.editPlan}
-                className="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-[26px] border border-white/35 text-white transition hover:bg-white/10"
-              >
-                <SlidersHorizontal className="h-[18px] w-[18px]" />
-              </button>
-            </div>
-          </div>
-
-          {/* Last Session Card */}
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => {
-              if (latestWorkout) {
-                setSelectedWorkoutId(latestWorkout.id);
-              }
-              setExpandedView("last_session");
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ")
-                setExpandedView("last_session");
-            }}
-            className="flex w-full cursor-pointer items-center gap-[14px] rounded-[24px] bg-white py-[14px] px-[16px] transition active:scale-[0.99]"
-          >
-            <div className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[14px] bg-[#ECEEF3] text-[#0B0D17]">
-              <History className="h-[20px] w-[20px]" />
-            </div>
-            {loading && !latestWorkout ? (
-              <div className="flex-1 space-y-1.5">
-                <div className="h-4 w-36 animate-pulse rounded bg-[#ECEEF3]" />
-                <div className="h-3.5 w-48 animate-pulse rounded bg-[#ECEEF3]" />
+                <div className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[14px] bg-[#ECEEF3] text-[#0B0D17]">
+                  <History className="h-[20px] w-[20px]" />
+                </div>
+                {loading && !latestWorkout ? (
+                  <div className="flex-1 space-y-1.5">
+                    <div className="h-4 w-36 animate-pulse rounded bg-[#ECEEF3]" />
+                    <div className="h-3.5 w-48 animate-pulse rounded bg-[#ECEEF3]" />
+                  </div>
+                ) : latestWorkout ? (
+                  <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
+                    <span className="truncate text-[15px] font-semibold text-[#0B0D17]">
+                      {formatLastSessionTitle(latestWorkout)}
+                    </span>
+                    <span className="truncate text-[13px] font-normal text-[#5E6275]">
+                      {Math.round(latestWorkout.duration_seconds / 60)} {t.min} ·{" "}
+                      {t.setsCount(latestWorkout.total_working_sets)} ·{" "}
+                      {(latestWorkout.total_volume_kg / 1000).toFixed(1)} {t.t}{" "}
+                      {t.movedSuffix}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
+                    <span className="truncate text-[15px] font-semibold text-[#0B0D17]">
+                      {t.noSessionsYet}
+                    </span>
+                    <span className="truncate text-[13px] font-normal text-[#5E6275]">
+                      {t.tapRefreshToSync}
+                    </span>
+                  </div>
+                )}
+                <ChevronRight className="h-[20px] w-[20px] shrink-0 text-[#5E6275]" />
               </div>
-            ) : latestWorkout ? (
-              <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
-                <span className="truncate text-[15px] font-semibold text-[#0B0D17]">
-                  {formatLastSessionTitle(latestWorkout)}
-                </span>
-                <span className="truncate text-[13px] font-normal text-[#5E6275]">
-                  {Math.round(latestWorkout.duration_seconds / 60)} {t.min} ·{" "}
-                  {t.setsCount(latestWorkout.total_working_sets)} ·{" "}
-                  {(latestWorkout.total_volume_kg / 1000).toFixed(1)} {t.t}{" "}
-                  {t.movedSuffix}
-                </span>
-              </div>
-            ) : (
-              <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
-                <span className="truncate text-[15px] font-semibold text-[#0B0D17]">
-                  {t.noSessionsYet}
-                </span>
-                <span className="truncate text-[13px] font-normal text-[#5E6275]">
-                  {t.tapRefreshToSync}
-                </span>
-              </div>
-            )}
-            <ChevronRight className="h-[20px] w-[20px] shrink-0 text-[#5E6275]" />
-          </div>
+            </>
+          )}
         </div>
 
-        <MobileBottomTabBar onHomeClick={() => setExpandedView(null)} />
+        <MobileBottomTabBar
+          activeTab={activeTab}
+          onTabChange={handleTabChange}
+          onHomeClick={() => setExpandedView(null)}
+        />
       </div>
 
       {/* =====================================================================
@@ -1092,7 +1235,11 @@ export default function HevyAppPage() {
 
           {/* Center: Compact Nav Pill (B3SeO) */}
           <div className="flex shrink-0 justify-center">
-            <CompactNavPill onHomeClick={() => setExpandedView(null)} />
+            <CompactNavPill
+              activeTab={activeTab}
+              onTabChange={handleTabChange}
+              onHomeClick={() => setExpandedView(null)}
+            />
           </div>
 
           {/* Right: Language Toggle + Sync Pill + Avatar */}
@@ -1138,6 +1285,71 @@ export default function HevyAppPage() {
 
         {/* Main Content Area */}
         <main className="flex flex-1 flex-col gap-[28px] px-[40px] pt-[12px] pb-[40px]">
+          {activeTab !== "home" ? (
+            <>
+              <div className="flex flex-col gap-[4px]">
+                <h1 className="text-[40px] font-bold leading-none tracking-[-1.2px] text-[#0B0D17]">
+                  {activeTab === "workouts"
+                    ? t.workoutsTitle
+                    : activeTab === "progress"
+                    ? t.progressTitle
+                    : t.coachTitle}
+                </h1>
+                <p className="text-[15px] font-normal text-[#5E6275]">
+                  {activeTab === "workouts"
+                    ? t.syncedFromHevy(dbStats.workoutsInDb || workouts.length)
+                    : activeTab === "progress"
+                    ? t.trackedLiftsSub(analytics?.exerciseReports.length ?? 0)
+                    : t.coachSubtitle}
+                </p>
+              </div>
+
+              {activeTab === "workouts" && (
+                <WorkoutsTab
+                  workouts={workouts}
+                  totalWorkoutsInDb={dbStats.workoutsInDb || workouts.length}
+                  loading={loading}
+                  onSelectWorkout={(wId) => {
+                    setSelectedWorkoutId(wId);
+                    setExpandedView("last_session");
+                  }}
+                />
+              )}
+              {activeTab === "progress" && (
+                <ProgressTab
+                  analytics={analytics}
+                  loading={loading}
+                  audit={progressAudit}
+                  runningAudit={runningAudit}
+                  auditRanAt={auditRanAt}
+                  auditError={auditError}
+                  onRunAudit={handleRunAudit}
+                  onSelectExercise={(templateId) => {
+                    setSelectedExerciseId(templateId);
+                    setExpandedView("exercise_progress");
+                  }}
+                />
+              )}
+              {activeTab === "coach" && (
+                <CoachTab
+                  plan={editablePlan}
+                  coachReply={coachResponse?.coachingReply || null}
+                  usedGemini={Boolean(coachResponse?.usedGemini)}
+                  analytics={analytics}
+                  generatingPlan={generatingPlan}
+                  sendingToHevy={sendingToHevy}
+                  sendResult={sendResult}
+                  promptText={coachPrompt}
+                  activeChipId={activeCoachChip}
+                  onPromptTextChange={setCoachPrompt}
+                  onSubmitPrompt={handleCoachPromptSubmit}
+                  onSendToHevy={handleSendToHevy}
+                  onOpenEditPlan={() => setExpandedView("today_plan")}
+                />
+              )}
+            </>
+          ) : (
+            <>
           {/* Header Row */}
           <div className="flex items-end justify-between">
             <div className="flex flex-col gap-[4px]">
@@ -1555,6 +1767,8 @@ export default function HevyAppPage() {
               </div>
             </div>
           </div>
+            </>
+          )}
         </main>
       </div>
     </div>

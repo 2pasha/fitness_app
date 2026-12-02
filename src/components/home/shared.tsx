@@ -4,12 +4,15 @@ import React from "react";
 import { House, Dumbbell, TrendingUp, Sparkles } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 
+export type AppTab = "home" | "workouts" | "progress" | "coach";
+
 export type ExpandedViewType =
   | null
   | "weekly_goal"
   | "muscular_load"
   | "today_plan"
   | "last_session"
+  | "exercise_progress"
   | "account";
 
 export function LanguageToggle({ compact = false }: { compact?: boolean }) {
@@ -125,51 +128,73 @@ export function GoalProgressRing({
 }
 
 export function CompactNavPill({
+  activeTab = "home",
+  onTabChange,
   onHomeClick,
 }: {
+  activeTab?: AppTab;
+  onTabChange?: (tab: AppTab) => void;
   onHomeClick?: () => void;
 }) {
   const { t } = useI18n();
+  const items: Array<{
+    id: AppTab;
+    label: string;
+    Icon: typeof House;
+  }> = [
+    { id: "home", label: t.navHome, Icon: House },
+    { id: "workouts", label: t.navWorkouts, Icon: Dumbbell },
+    { id: "progress", label: t.navProgress, Icon: TrendingUp },
+    { id: "coach", label: t.navCoach, Icon: Sparkles },
+  ];
+
   return (
     <div className="pointer-events-auto flex h-[60px] items-center gap-[4px] rounded-[30px] bg-[#0B0D17]/[0.95] p-[6px] shadow-[0_8px_24px_rgba(11,13,23,0.25)] backdrop-blur-md">
-      <button
-        type="button"
-        onClick={onHomeClick}
-        className="flex h-[48px] items-center gap-[8px] rounded-[24px] bg-[#B9F2D2] pr-[18px] pl-[14px] text-[#0B0D17] transition active:scale-95"
-      >
-        <House className="h-[20px] w-[20px] text-[#0B0D17]" />
-        <span className="whitespace-nowrap text-[14px] font-bold leading-none text-[#0B0D17]">
-          {t.navHome}
-        </span>
-      </button>
-      <button
-        type="button"
-        aria-label={t.navWorkouts}
-        className="flex h-[48px] w-[48px] items-center justify-center rounded-[24px] text-[#8A8FA8] transition hover:text-white/80 active:scale-95"
-      >
-        <Dumbbell className="h-[20px] w-[20px]" />
-      </button>
-      <button
-        type="button"
-        aria-label={t.navProgress}
-        className="flex h-[48px] w-[48px] items-center justify-center rounded-[24px] text-[#8A8FA8] transition hover:text-white/80 active:scale-95"
-      >
-        <TrendingUp className="h-[20px] w-[20px]" />
-      </button>
-      <button
-        type="button"
-        aria-label={t.navPlan}
-        className="flex h-[48px] w-[48px] items-center justify-center rounded-[24px] text-[#8A8FA8] transition hover:text-white/80 active:scale-95"
-      >
-        <Sparkles className="h-[20px] w-[20px]" />
-      </button>
+      {items.map(({ id, label, Icon }) => {
+        const isActive = activeTab === id;
+        const handleClick = () => {
+          onTabChange?.(id);
+          if (id === "home") onHomeClick?.();
+        };
+        if (isActive) {
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={handleClick}
+              aria-current="page"
+              className="flex h-[48px] items-center gap-[8px] rounded-[24px] bg-[#B9F2D2] pr-[18px] pl-[14px] text-[#0B0D17] transition active:scale-95"
+            >
+              <Icon className="h-[20px] w-[20px] text-[#0B0D17]" />
+              <span className="whitespace-nowrap text-[14px] font-bold leading-none text-[#0B0D17]">
+                {label}
+              </span>
+            </button>
+          );
+        }
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={handleClick}
+            aria-label={label}
+            className="flex h-[48px] w-[48px] items-center justify-center rounded-[24px] text-[#8A8FA8] transition hover:text-white/80 active:scale-95"
+          >
+            <Icon className="h-[20px] w-[20px]" />
+          </button>
+        );
+      })}
     </div>
   );
 }
 
 export function MobileBottomTabBar({
+  activeTab = "home",
+  onTabChange,
   onHomeClick,
 }: {
+  activeTab?: AppTab;
+  onTabChange?: (tab: AppTab) => void;
   onHomeClick?: () => void;
 }) {
   return (
@@ -177,7 +202,11 @@ export function MobileBottomTabBar({
       className="pointer-events-none fixed left-0 right-0 z-40 flex justify-center lg:hidden"
       style={{ bottom: "calc(12px + env(safe-area-inset-bottom))" }}
     >
-      <CompactNavPill onHomeClick={onHomeClick} />
+      <CompactNavPill
+        activeTab={activeTab}
+        onTabChange={onTabChange}
+        onHomeClick={onHomeClick}
+      />
     </div>
   );
 }
