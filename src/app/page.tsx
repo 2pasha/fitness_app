@@ -55,6 +55,7 @@ import { MuscularLoadBodyMap } from "@/components/home/MuscularLoadBodyMap";
 import { WorkoutsTab } from "@/components/tabs/WorkoutsTab";
 import { ProgressTab } from "@/components/tabs/ProgressTab";
 import { CoachTab } from "@/components/tabs/CoachTab";
+import { TabTransitionStage } from "@/components/home/TabTransitionStage";
 
 const CORE_MUSCLES_MOBILE = [
   "Quads",
@@ -776,7 +777,10 @@ export default function HevyAppPage() {
          ===================================================================== */}
       {expandedView !== null && (
         <div className="min-h-screen lg:hidden">
-          <div className="mx-auto max-w-[430px]">
+          <div
+            key={expandedView}
+            className="spotter-sheet-in mx-auto max-w-[430px]"
+          >
             {renderExpandedViewContent()}
           </div>
           {expandedView === "last_session" && (
@@ -794,12 +798,13 @@ export default function HevyAppPage() {
          ===================================================================== */}
       {expandedView !== null && (
         <div
-          className="fixed inset-0 z-50 hidden items-center justify-center bg-[#0B0D17]/50 p-6 backdrop-blur-xs lg:flex"
+          className="spotter-backdrop-in fixed inset-0 z-50 hidden items-center justify-center bg-[#0B0D17]/50 p-6 backdrop-blur-xs lg:flex"
           onClick={() => setExpandedView(null)}
         >
           <div
+            key={expandedView}
             ref={desktopModalScrollRef}
-            className="relative max-h-[90vh] w-full max-w-[440px] overflow-y-auto rounded-[32px] bg-[#ECEEF3] shadow-2xl"
+            className="spotter-modal-in relative max-h-[90vh] w-full max-w-[440px] overflow-y-auto rounded-[32px] bg-[#ECEEF3] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -826,7 +831,10 @@ export default function HevyAppPage() {
         <div className="flex flex-col gap-[10px] px-[16px] pt-[16px] pb-[28px]">
           {/* Header */}
           <div className="flex items-center justify-between gap-[8px] px-[4px] pb-[14px]">
-            <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
+            <div
+              key={activeTab}
+              className="spotter-header-in flex min-w-0 flex-1 flex-col gap-[2px]"
+            >
               <h1
                 className={`truncate font-bold leading-tight tracking-[-1px] text-[#0B0D17] ${
                   locale === "uk" ? "text-[26px]" : "text-[34px]"
@@ -877,48 +885,54 @@ export default function HevyAppPage() {
             </div>
           </div>
 
-          {activeTab === "workouts" ? (
-            <WorkoutsTab
-              workouts={workouts}
-              totalWorkoutsInDb={dbStats.workoutsInDb || workouts.length}
-              loading={loading}
-              onSelectWorkout={(wId) => {
-                setSelectedWorkoutId(wId);
-                setExpandedView("last_session");
-              }}
-            />
-          ) : activeTab === "progress" ? (
-            <ProgressTab
-              analytics={analytics}
-              loading={loading}
-              audit={progressAudit}
-              runningAudit={runningAudit}
-              auditRanAt={auditRanAt}
-              auditError={auditError}
-              onRunAudit={handleRunAudit}
-              onSelectExercise={(templateId) => {
-                setSelectedExerciseId(templateId);
-                setExpandedView("exercise_progress");
-              }}
-            />
-          ) : activeTab === "coach" ? (
-            <CoachTab
-              plan={editablePlan}
-              coachReply={coachResponse?.coachingReply || null}
-              usedGemini={Boolean(coachResponse?.usedGemini)}
-              analytics={analytics}
-              generatingPlan={generatingPlan}
-              sendingToHevy={sendingToHevy}
-              sendResult={sendResult}
-              promptText={coachPrompt}
-              activeChipId={activeCoachChip}
-              onPromptTextChange={setCoachPrompt}
-              onSubmitPrompt={handleCoachPromptSubmit}
-              onSendToHevy={handleSendToHevy}
-              onOpenEditPlan={() => setExpandedView("today_plan")}
-            />
-          ) : (
-            <>
+          <TabTransitionStage
+            activeTab={activeTab}
+            panels={{
+              workouts: (
+                <WorkoutsTab
+                  workouts={workouts}
+                  totalWorkoutsInDb={dbStats.workoutsInDb || workouts.length}
+                  loading={loading}
+                  onSelectWorkout={(wId) => {
+                    setSelectedWorkoutId(wId);
+                    setExpandedView("last_session");
+                  }}
+                />
+              ),
+              progress: (
+                <ProgressTab
+                  analytics={analytics}
+                  loading={loading}
+                  audit={progressAudit}
+                  runningAudit={runningAudit}
+                  auditRanAt={auditRanAt}
+                  auditError={auditError}
+                  onRunAudit={handleRunAudit}
+                  onSelectExercise={(templateId) => {
+                    setSelectedExerciseId(templateId);
+                    setExpandedView("exercise_progress");
+                  }}
+                />
+              ),
+              coach: (
+                <CoachTab
+                  plan={editablePlan}
+                  coachReply={coachResponse?.coachingReply || null}
+                  usedGemini={Boolean(coachResponse?.usedGemini)}
+                  analytics={analytics}
+                  generatingPlan={generatingPlan}
+                  sendingToHevy={sendingToHevy}
+                  sendResult={sendResult}
+                  promptText={coachPrompt}
+                  activeChipId={activeCoachChip}
+                  onPromptTextChange={setCoachPrompt}
+                  onSubmitPrompt={handleCoachPromptSubmit}
+                  onSendToHevy={handleSendToHevy}
+                  onOpenEditPlan={() => setExpandedView("today_plan")}
+                />
+              ),
+              home: (
+                <div className="flex flex-col gap-[10px]">
               {/* Week Calendar */}
               <div className="grid grid-cols-7 pt-[2px] pb-[6px]">
                 {weekDays.map((d) => {
@@ -1202,8 +1216,10 @@ export default function HevyAppPage() {
                 )}
                 <ChevronRight className="h-[20px] w-[20px] shrink-0 text-[#5E6275]" />
               </div>
-            </>
-          )}
+                </div>
+              ),
+            }}
+          />
         </div>
 
         <MobileBottomTabBar
@@ -1285,71 +1301,84 @@ export default function HevyAppPage() {
 
         {/* Main Content Area */}
         <main className="flex flex-1 flex-col gap-[28px] px-[40px] pt-[12px] pb-[40px]">
-          {activeTab !== "home" ? (
-            <>
-              <div className="flex flex-col gap-[4px]">
-                <h1 className="text-[40px] font-bold leading-none tracking-[-1.2px] text-[#0B0D17]">
-                  {activeTab === "workouts"
-                    ? t.workoutsTitle
-                    : activeTab === "progress"
-                    ? t.progressTitle
-                    : t.coachTitle}
-                </h1>
-                <p className="text-[15px] font-normal text-[#5E6275]">
-                  {activeTab === "workouts"
-                    ? t.syncedFromHevy(dbStats.workoutsInDb || workouts.length)
-                    : activeTab === "progress"
-                    ? t.trackedLiftsSub(analytics?.exerciseReports.length ?? 0)
-                    : t.coachSubtitle}
-                </p>
-              </div>
-
-              {activeTab === "workouts" && (
-                <WorkoutsTab
-                  workouts={workouts}
-                  totalWorkoutsInDb={dbStats.workoutsInDb || workouts.length}
-                  loading={loading}
-                  onSelectWorkout={(wId) => {
-                    setSelectedWorkoutId(wId);
-                    setExpandedView("last_session");
-                  }}
-                />
-              )}
-              {activeTab === "progress" && (
-                <ProgressTab
-                  analytics={analytics}
-                  loading={loading}
-                  audit={progressAudit}
-                  runningAudit={runningAudit}
-                  auditRanAt={auditRanAt}
-                  auditError={auditError}
-                  onRunAudit={handleRunAudit}
-                  onSelectExercise={(templateId) => {
-                    setSelectedExerciseId(templateId);
-                    setExpandedView("exercise_progress");
-                  }}
-                />
-              )}
-              {activeTab === "coach" && (
-                <CoachTab
-                  plan={editablePlan}
-                  coachReply={coachResponse?.coachingReply || null}
-                  usedGemini={Boolean(coachResponse?.usedGemini)}
-                  analytics={analytics}
-                  generatingPlan={generatingPlan}
-                  sendingToHevy={sendingToHevy}
-                  sendResult={sendResult}
-                  promptText={coachPrompt}
-                  activeChipId={activeCoachChip}
-                  onPromptTextChange={setCoachPrompt}
-                  onSubmitPrompt={handleCoachPromptSubmit}
-                  onSendToHevy={handleSendToHevy}
-                  onOpenEditPlan={() => setExpandedView("today_plan")}
-                />
-              )}
-            </>
-          ) : (
-            <>
+          <TabTransitionStage
+            activeTab={activeTab}
+            panels={{
+              workouts: (
+                <div className="flex flex-col gap-[28px]">
+                  <div className="flex flex-col gap-[4px]">
+                    <h1 className="text-[40px] font-bold leading-none tracking-[-1.2px] text-[#0B0D17]">
+                      {t.workoutsTitle}
+                    </h1>
+                    <p className="text-[15px] font-normal text-[#5E6275]">
+                      {t.syncedFromHevy(dbStats.workoutsInDb || workouts.length)}
+                    </p>
+                  </div>
+                  <WorkoutsTab
+                    workouts={workouts}
+                    totalWorkoutsInDb={dbStats.workoutsInDb || workouts.length}
+                    loading={loading}
+                    onSelectWorkout={(wId) => {
+                      setSelectedWorkoutId(wId);
+                      setExpandedView("last_session");
+                    }}
+                  />
+                </div>
+              ),
+              progress: (
+                <div className="flex flex-col gap-[28px]">
+                  <div className="flex flex-col gap-[4px]">
+                    <h1 className="text-[40px] font-bold leading-none tracking-[-1.2px] text-[#0B0D17]">
+                      {t.progressTitle}
+                    </h1>
+                    <p className="text-[15px] font-normal text-[#5E6275]">
+                      {t.trackedLiftsSub(analytics?.exerciseReports.length ?? 0)}
+                    </p>
+                  </div>
+                  <ProgressTab
+                    analytics={analytics}
+                    loading={loading}
+                    audit={progressAudit}
+                    runningAudit={runningAudit}
+                    auditRanAt={auditRanAt}
+                    auditError={auditError}
+                    onRunAudit={handleRunAudit}
+                    onSelectExercise={(templateId) => {
+                      setSelectedExerciseId(templateId);
+                      setExpandedView("exercise_progress");
+                    }}
+                  />
+                </div>
+              ),
+              coach: (
+                <div className="flex flex-col gap-[28px]">
+                  <div className="flex flex-col gap-[4px]">
+                    <h1 className="text-[40px] font-bold leading-none tracking-[-1.2px] text-[#0B0D17]">
+                      {t.coachTitle}
+                    </h1>
+                    <p className="text-[15px] font-normal text-[#5E6275]">
+                      {t.coachSubtitle}
+                    </p>
+                  </div>
+                  <CoachTab
+                    plan={editablePlan}
+                    coachReply={coachResponse?.coachingReply || null}
+                    usedGemini={Boolean(coachResponse?.usedGemini)}
+                    analytics={analytics}
+                    generatingPlan={generatingPlan}
+                    sendingToHevy={sendingToHevy}
+                    sendResult={sendResult}
+                    promptText={coachPrompt}
+                    activeChipId={activeCoachChip}
+                    onPromptTextChange={setCoachPrompt}
+                    onSubmitPrompt={handleCoachPromptSubmit}
+                    onSendToHevy={handleSendToHevy}
+                    onOpenEditPlan={() => setExpandedView("today_plan")}
+                  />
+                </div>
+              ),
+              home: (
+                <div className="flex flex-col gap-[28px]">
           {/* Header Row */}
           <div className="flex items-end justify-between">
             <div className="flex flex-col gap-[4px]">
@@ -1767,8 +1796,10 @@ export default function HevyAppPage() {
               </div>
             </div>
           </div>
-            </>
-          )}
+                </div>
+              ),
+            }}
+          />
         </main>
       </div>
     </div>

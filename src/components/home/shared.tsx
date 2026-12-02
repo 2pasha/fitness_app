@@ -1,10 +1,12 @@
 "use client";
 
-import React from "react";
+import React, { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { House, Dumbbell, TrendingUp, Sparkles } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 
 export type AppTab = "home" | "workouts" | "progress" | "coach";
+
+export const TAB_ORDER: AppTab[] = ["home", "workouts", "progress", "coach"];
 
 export type ExpandedViewType =
   | null
@@ -136,7 +138,21 @@ export function CompactNavPill({
   onTabChange?: (tab: AppTab) => void;
   onHomeClick?: () => void;
 }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const buttonRefs = useRef<Record<AppTab, HTMLButtonElement | null>>({
+    home: null,
+    workouts: null,
+    progress: null,
+    coach: null,
+  });
+  const [indicator, setIndicator] = useState<{
+    left: number;
+    width: number;
+    animate: boolean;
+  } | null>(null);
+  const hasMeasuredRef = useRef(false);
+
   const items: Array<{
     id: AppTab;
     label: string;
@@ -148,39 +164,92 @@ export function CompactNavPill({
     { id: "coach", label: t.navCoach, Icon: Sparkles },
   ];
 
+  const measureIndicator = useCallback(() => {
+    const activeBtn = buttonRefs.current[activeTab];
+    if (!activeBtn) return;
+    const left = activeBtn.offsetLeft;
+    const width = activeBtn.offsetWidth;
+    if (width <= 0) return;
+
+    const shouldAnimate = hasMeasuredRef.current;
+    hasMeasuredRef.current = true;
+    setIndicator((prev) => {
+      if (
+        prev &&
+        prev.left === left &&
+        prev.width === width &&
+        prev.animate === shouldAnimate
+      ) {
+        return prev;
+      }
+      return { left, width, animate: shouldAnimate };
+    });
+  }, [activeTab]);
+
+  useLayoutEffect(() => {
+    measureIndicator();
+  }, [measureIndicator, locale]);
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      measureIndicator();
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [measureIndicator]);
+
   return (
-    <div className="pointer-events-auto flex h-[60px] items-center gap-[4px] rounded-[30px] bg-[#0B0D17]/[0.95] p-[6px] shadow-[0_8px_24px_rgba(11,13,23,0.25)] backdrop-blur-md">
+    <div
+      ref={containerRef}
+      className="pointer-events-auto relative flex h-[60px] items-center gap-[4px] rounded-[30px] bg-[#0B0D17]/[0.95] p-[6px] shadow-[0_8px_24px_rgba(11,13,23,0.25)] backdrop-blur-md"
+    >
+      {indicator && (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute top-[6px] left-0 h-[48px] rounded-[24px] bg-[#B9F2D2] motion-reduce:transition-none ${
+            indicator.animate
+              ? "transition-[transform,width] duration-[340ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+              : ""
+          }`}
+          style={{
+            width: `${indicator.width}px`,
+            transform: `translate3d(${indicator.left}px, 0, 0)`,
+            willChange: "transform, width",
+          }}
+        />
+      )}
+
       {items.map(({ id, label, Icon }) => {
         const isActive = activeTab === id;
         const handleClick = () => {
           onTabChange?.(id);
           if (id === "home") onHomeClick?.();
         };
-        if (isActive) {
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={handleClick}
-              aria-current="page"
-              className="flex h-[48px] items-center gap-[8px] rounded-[24px] bg-[#B9F2D2] pr-[18px] pl-[14px] text-[#0B0D17] transition active:scale-95"
-            >
-              <Icon className="h-[20px] w-[20px] text-[#0B0D17]" />
-              <span className="whitespace-nowrap text-[14px] font-bold leading-none text-[#0B0D17]">
-                {label}
-              </span>
-            </button>
-          );
-        }
+
         return (
           <button
             key={id}
+            ref={(el) => {
+              buttonRefs.current[id] = el;
+            }}
             type="button"
             onClick={handleClick}
             aria-label={label}
-            className="flex h-[48px] w-[48px] items-center justify-center rounded-[24px] text-[#8A8FA8] transition hover:text-white/80 active:scale-95"
+            aria-current={isActive ? "page" : undefined}
+            className={`relative z-10 flex h-[48px] items-center justify-center rounded-[24px] transition-[color,transform] duration-150 active:scale-[0.94] ${
+              isActive
+                ? "pr-[18px] pl-[14px] text-[#0B0D17]"
+                : "w-[48px] text-[#8A8FA8] hover:text-white/85"
+            }`}
           >
-            <Icon className="h-[20px] w-[20px]" />
+            <Icon className="h-[20px] w-[20px] shrink-0" />
+            {isActive && (
+              <span className="spotter-pill-label-in ml-[8px] whitespace-nowrap text-[14px] font-bold leading-none text-[#0B0D17]">
+                {label}
+              </span>
+            )}
           </button>
         );
       })}
